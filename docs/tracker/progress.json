@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-22",
+  "updated": "2026-12-06",
   "phase": "implementation",
   "milestones": [
     {
@@ -116,8 +116,8 @@
     "test-lab": {
       "status": "done",
       "file": "features/test-lab.md",
-      "updated": "2026-11-22",
-      "summary": "OLY-32: TestLabDeploy and TestLabM1 passed on fresh amd64 QEMU guests for Ubuntu 22.04 and Debian 12 (and TestLabM1 on Ubuntu 24.04 after the seed-mode change). TestLabTwoServers passed on two fresh Ubuntu 24.04 VMs with matching generation IDs, manifest bytes, running image and platform manifest digests, and config hashes (registry-pulled fixtures). The Linux arm64 build passed; arm64 runtime, real VPS and macOS validation remain open. The 2026-11-21 Ubuntu 24.04 results also covered TestLabRealStack with Hermes, Codex and OpenCode."
+      "updated": "2026-12-06",
+      "summary": "OLY-32: TestLabDeploy and TestLabM1 passed on fresh amd64 QEMU guests for Ubuntu 22.04 and Debian 12 (and TestLabM1 on Ubuntu 24.04 after the seed-mode change). TestLabTwoServers passed on two fresh Ubuntu 24.04 VMs with matching generation IDs, manifest bytes, running image and platform manifest digests, and config hashes (registry-pulled fixtures). The Linux arm64 build passed; arm64 runtime, real VPS and macOS validation remain open. The 2026-11-21 Ubuntu 24.04 results also covered TestLabRealStack with Hermes, Codex and OpenCode. On 2026-12-06, development 1fe3806 passed build, vet, unit/race and lab-script checks on Omarchy; TestLabM1 passed in 96.86 s on a fresh Ubuntu 22.04.5 amd64 QEMU/KVM VM, then the VM was stopped. No product fixes. Owner requested OLY-32 closure on the available VM evidence; real VPS, arm64 runtime and macOS client validation were unavailable/skipped for this run, and other untested release checks remain unverified."
     },
     "deploy": {
       "status": "done",
