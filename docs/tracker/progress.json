@@ -16,7 +16,8 @@
         "deploy",
         "preflight",
         "release-pipeline",
-        "user-docs"
+        "user-docs",
+        "cli-usability"
       ]
     },
     {
@@ -160,6 +161,12 @@
       "file": "features/ci.md",
       "updated": "2026-11-22",
       "summary": "GitHub Actions CI on PRs and pushes to development/main: test matrix (ubuntu/macos) for build, vet, lab-tag vet and race tests; format and go mod tidy; four cross-build targets; release bundle checksum and TestReleaseBundle; docs JSON and link/anchor checks via scripts/check-links.py. Release workflow now tests before building. Local validation passed; first remote run happens on the PR."
+    },
+    "cli-usability": {
+      "status": "done",
+      "file": "features/cli-usability.md",
+      "updated": "2026-12-06",
+      "summary": "Command help and first-run guidance, command-specific option validation, preserved argument terminators and explicit destroy data-retention wording. ADR 0062; offline verification recorded in feature evidence."
     }
   },
   "decisions": [

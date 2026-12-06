@@ -182,7 +182,11 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		return 1
 	}
 	warnDevActivator(stderr, unsafeDevActivator)
-	if command == "destroy" && !ask("Destroy the Olympus project?", stderr) {
+	prompt := "Destroy Olympus containers? Project volumes and server data will be kept."
+	if data {
+		prompt = "Destroy Olympus containers and permanently delete all project volumes and server data?"
+	}
+	if command == "destroy" && !ask(prompt, stderr) {
 		fmt.Fprintln(out, "Cancelled.")
 		return 1
 	}

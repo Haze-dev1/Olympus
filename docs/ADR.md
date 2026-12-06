@@ -67,6 +67,7 @@ New ADRs go at the end, take the next number and follow the [template](#template
 | [0059](#0059-let-recipes-reject-mcp-transports-they-cannot-use) | Let recipes reject MCP transports they cannot use | Accepted, amends 0047 and 0050 |
 | [0060](#0060-allow-repeated-argv-entries) | Allow repeated argv entries | Accepted, amends the recipe and stack schemas |
 | [0061](#0061-resolve-platforms-for-digest-pinned-images-on-update) | Resolve platforms for digest-pinned images on update | Accepted, amends 0044 |
+| [0062](#0062-validate-cli-options-per-command) | Validate CLI options per command | Accepted |
 
 ## 0001. Record architecture decisions as ADRs in this repo
 
@@ -1883,6 +1884,29 @@ Release review finding 7: the apply preflight warns when `stack.lock` has no ima
 
 - **Reword the preflight warning:** leaves users without a way to fill platforms for digest-pinned images.
 - **Query the registry during preflight:** needs network and credentials on the apply path, which ADR 0044 rejected.
+
+## 0062. Validate CLI options per command
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+
+### Context
+
+Every client command registered every option, so unrelated options such as `check --delete-data` were silently accepted. Help returned an error and hid defaults. Argument reordering discarded `--`, turning a literal saved-plan filename such as `--yes` into an option.
+
+### Decision
+
+Keep the standard-library flag parser. Register options only for commands that use them, retaining `update -recipes` so its existing explicit rejection remains available. Print successful root and command help before loading a stack. Preserve `--` when reordering arguments for saved plans. Reject invalid options without echoing values and point to the command's help. Destroy's existing y/N prompt states whether data is retained or permanently deleted.
+
+### Consequences
+
+Previously ignored unrelated flags now fail locally. Scripts must pass options to the appropriate command. Help needs no stack or network. No-argument invocation still exits 1. Server operations, host verification and confirmation acceptance remain unchanged.
+
+### Alternatives considered
+
+- Keep accepting unrelated flags and only improve help: retains silent user mistakes.
+- Print raw parser errors: can disclose arbitrary supplied values.
+- Add a CLI framework: unnecessary dependency for the existing commands.
 
 ## Template
 
