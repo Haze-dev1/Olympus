@@ -6,6 +6,61 @@
 
 `lab/lab.sh` starts a disposable QEMU VM from an official cloud image, with cloud-init, a lab-only SSH identity and a passwordless-sudo user. By default it boots Ubuntu 24.04 amd64 and forwards SSH to `127.0.0.1:2222`. Ubuntu 22.04 and Debian 12 are selectable alongside arm64. All state lives under `.lab/`.
 
+## OLY-32 Ubuntu validation on Omarchy (2026-12-06)
+
+Tested the unchanged `development` source at `1fe3806` in a temporary source
+copy on Omarchy, using Go 1.27.4 and the existing QEMU/KVM lab. The guest
+reported Ubuntu 22.04.5 LTS, `x86_64`, completed cloud-init and working
+passwordless sudo. The official image passed the lab's SHA-256 verification.
+The existing Omarchy checkout and lab were not changed.
+
+| Front | Result | Evidence |
+| --- | --- | --- |
+| Static and unit | Pass | Build, vet, unit tests, `go test -race -short ./...`, formatting of `cmd` and `internal`, and `bash lab/lab_test.sh` all exited 0. Both lab packages compiled with the lab build tag. |
+| Recipe validation | Not run | No recipe changes; lifecycle used local nginx fixtures with a pinned digest. Real recipe acceptance remains separate. |
+| Edge cases | Pass for scoped lifecycle | No-op apply preserved containers; stale saved plan was refused; config and secret changes recreated only the affected tool; health, managed-copy and post-install failures restored the prior generation; concurrent apply was refused; a killed CLI caused autonomous rollback; teardown preserved unrelated fixture resources. No full edge-case matrix audit. |
+| Live cycle | Pass | `TestLabM1` passed in 96.86 s, covering check, plan, apply, status, explicit rollback, gc and both destroy modes. Expected refusal/rollback exit codes 1, 3 and 4 were asserted; detailed plan returned 2. |
+| Exposure and secrets | Pass for exercised checks | Host SSH forward bound only to `127.0.0.1:22232`; seed port 8098 stopped after boot. Tests checked fake sentinel delivery, mode 0600 on the tested secret file, and no sentinel matches in container logs or CLI output except the separately captured killed-apply output, which was not scanned. The store/activation-log grep returned no matches, but the assertion also accepts grep errors with empty stdout, so scan success is unverified. No Internet exposure scan. |
+
+CodeRabbit review identified the two leak-check coverage limits recorded above;
+the evidence was qualified without changing test or product code. No additional
+VM run was performed for this documentation correction.
+
+No product defects were observed in this scope. No ADR is warranted: this run
+adds verification evidence without changing architecture, formats or behavior.
+An additional `gofmt -l .` sweep reported only the downloaded dependency's
+`golang.org/x/crypto@v0.59.0/ssh/testdata/keys.go` inside the isolated `.lab/go`
+module cache. The repository source formatting check passed; the dependency
+fixture was left unchanged.
+
+All test connections used the lab identity, known_hosts and cache. The
+development activator used the explicit unsafe-development opt-in, so this
+does not verify release checksum enforcement (A12). No real credentials,
+model inference, chat login, host package installation or host service/network
+configuration changes were needed.
+
+The test removed the Olympus containers and server state, then the VM was
+shut down. Lab SSH/seed ports were released. The stopped VM disk and test
+log are retained under `/home/haze/olympus-qa-oly32-yYQio9/.lab/` on Omarchy;
+they were not deleted. The log is `oly32-m1.log`.
+
+Not run: separate `TestLabDeploy` (the CLI lifecycle already exercises
+deployment and autonomous rollback), real recipe lifecycle, golangci-lint
+(unavailable on the remote PATH), Debian, arm64, macOS client, interactive
+unknown-host prompt, live GitHub catalog resolution and real VPS checks.
+Registry image pulls succeeded, but this is not full catalog/registry release
+acceptance.
+
+### Owner-directed closure
+
+The owner accepted the available VM evidence and requested closure of OLY-32.
+Real VPS, arm64 runtime and macOS client validation were unavailable for this
+run and are explicitly skipped, not passed. Although this session runs on a
+Mac, macOS client acceptance against the guest was not exercised. The
+interactive unknown-host prompt and full live catalog/registry acceptance
+were also not run. Closing the ticket records the owner-approved scope; it
+does not establish complete release validation.
+
 ## Evidence (2026-10-19)
 
 - `lab/lab.sh up` on the owner's Arch machine: downloaded `ubuntu-24.04-server-cloudimg-amd64.img` (621 MB), verified it against Ubuntu's `SHA256SUMS`, booted with KVM and answered on SSH.
