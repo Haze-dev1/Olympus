@@ -20,7 +20,11 @@ The existing Omarchy checkout and lab were not changed.
 | Recipe validation | Not run | No recipe changes; lifecycle used local nginx fixtures with a pinned digest. Real recipe acceptance remains separate. |
 | Edge cases | Pass for scoped lifecycle | No-op apply preserved containers; stale saved plan was refused; config and secret changes recreated only the affected tool; health, managed-copy and post-install failures restored the prior generation; concurrent apply was refused; a killed CLI caused autonomous rollback; teardown preserved unrelated fixture resources. No full edge-case matrix audit. |
 | Live cycle | Pass | `TestLabM1` passed in 96.86 s, covering check, plan, apply, status, explicit rollback, gc and both destroy modes. Expected refusal/rollback exit codes 1, 3 and 4 were asserted; detailed plan returned 2. |
-| Exposure and secrets | Pass for exercised checks | Host SSH forward bound only to `127.0.0.1:22232`; seed port 8098 stopped after boot. Tests checked fake sentinel delivery, no leaks in CLI output/store/activation/container logs, and mode 0600 on the tested secret file. No Internet exposure scan. |
+| Exposure and secrets | Pass for exercised checks | Host SSH forward bound only to `127.0.0.1:22232`; seed port 8098 stopped after boot. Tests checked fake sentinel delivery, mode 0600 on the tested secret file, and no sentinel matches in container logs or CLI output except the separately captured killed-apply output, which was not scanned. The store/activation-log grep returned no matches, but the assertion also accepts grep errors with empty stdout, so scan success is unverified. No Internet exposure scan. |
+
+CodeRabbit review identified the two leak-check coverage limits recorded above;
+the evidence was qualified without changing test or product code. No additional
+VM run was performed for this documentation correction.
 
 No product defects were observed in this scope. No ADR is warranted: this run
 adds verification evidence without changing architecture, formats or behavior.
