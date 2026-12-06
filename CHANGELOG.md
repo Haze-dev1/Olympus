@@ -2,6 +2,8 @@
 
 ## Development
 
+- Improve CLI help with command options, defaults and first-run steps; reject unrelated options with value-safe guidance, preserve `--` for saved-plan filenames, and state data retention in destroy confirmation. See ADR 0062. Offline regression and validation evidence is in `docs/tracker/features/cli-usability.md`.
+
 - [PR #77](https://github.com/Haze-dev1/Olympus/pull/77): recorded OLY-32 validation of `development` at `1fe3806` on a disposable Ubuntu 22.04.5 amd64 QEMU/KVM VM on Omarchy: build, vet, unit/race checks, lab-script regression checks and `TestLabM1` passed. At the owner's request, close OLY-32 on the available VM evidence, explicitly recording real VPS, arm64 runtime and macOS client validation as unavailable/skipped for this run; other untested release checks remain unverified. Qualified the leak-check evidence after CodeRabbit review: killed-apply output was not scanned, and the store/log assertion does not distinguish grep errors from no matches. No product changes or new ADR.
 - Added the Apache-2.0 `LICENSE`, expanded the README (features, supported tools, build from source, contributing, license) and prepared the `v0.1.0` release.
 - Fixed catalog resolution of the default branch (and any ref) failing with `catalog: invalid default-branch commit response` when the head commit is large: GitHub's commit JSON includes the full diff (1.27 MB for the `main` promotion merge), which overflowed the 1 MiB read limit. `Latest` now requests `Accept: application/vnd.github.sha`, which returns only the revision, and reads at most 128 bytes. Removed the examples note about the default catalog shipping three recipes, since `main` now has all eleven.

@@ -501,6 +501,8 @@ Every secret value read from `.env` is registered with `internal/redact` before 
 | `destroy [--delete-data]` | write | yes | `docker compose down --remove-orphans`; keeps volumes and `/var/lib/olympus/` unless `--delete-data` |
 | `activate`, `confirm` | — | — | Internal; run on the server by the CLI |
 
+Help is available through `olym --help`, `olym help` and `olym <command> --help`, without loading the stack. Client options are command-specific; unrelated options fail rather than being silently ignored. `--` ends option parsing, including after a saved-plan argument. Invalid-option errors point to command help without echoing arbitrary input values. See [ADR 0062](ADR.md#0062-validate-cli-options-per-command).
+
 All client server commands share stack connection settings and the known_hosts selection/prompt policy. `status --json` returns an array of name, state, health, image and generation; status runs a bounded current readiness check when declared. `rollback` uses the same detached start and fresh SSH confirmation as apply. `destroy` always asks y/N; without `--delete-data` it keeps project volumes and server state. With that flag it also deletes all volumes labelled for the Olympus project, including removed tools' volumes, and the Olympus root.
 
 ### 10.1 Exit codes

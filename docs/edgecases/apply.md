@@ -2,6 +2,17 @@
 
 Cases the core must handle in v1, and the intended behaviour. Each becomes a test once the core exists. Error wording is a proposal.
 
+## CLI argument handling
+
+| Case | Intended behaviour |
+| --- | --- |
+| Root or command help without a stack | Exit 0; show commands or command options without server access |
+| An option belongs to another command | Fail before loading the stack; point to command help without echoing supplied values |
+| `apply plan.json --yes` | Accept the option after the saved-plan filename |
+| `apply -- --yes` | Treat `--yes` as a saved-plan filename; do not skip confirmation |
+| A value-taking option has no value | Fail even after a saved-plan filename; never consume an inserted argument separator as its value |
+| `destroy` with or without `--delete-data` | Keep the y/N gate; state the selected data retention policy in its prompt |
+
 ## Stack file and secrets
 
 | Case | Intended behaviour |

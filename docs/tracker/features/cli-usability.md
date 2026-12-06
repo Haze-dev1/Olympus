@@ -1,0 +1,68 @@
+# CLI usability
+
+- Status: done
+- Updated: 2026-12-06
+- Scope: existing client help, first-run guidance, option errors and confirmation wording.
+
+## Audit and changes
+
+Traced `run`, `interspersedArgs`, `prepare`, `manageGeneration`, `serverCommand`, `ask`, connection setup and `plan.Diff.Print`, against TRD section 10, the stack spec and apply edge cases. Base was development `22bdb9c`. Used the compiled CLI and offline tests, without real credentials, SSH connections or remote apply.
+
+| Reproduction | Before | Expected and observed after |
+| --- | --- | --- |
+| `olym --help`, `olym help`, `olym apply --help` without a stack | Exit 1; root usage or generic invalid-flags message | Exit 0; root command list and first-run steps, or command options and defaults |
+| `olym check --delete-data -f <missing-stack>` | Silently accepts irrelevant flag, then attempts to load stack | Exit 1 before stack loading; points to `olym check --help` |
+| `olym destroy --yes` | Accepts an apply-only option that does nothing | Exit 1 before stack loading; points to destroy help |
+| Parse `apply -- --yes` | Drops `--`, enables yes and loses the filename | Keeps `--yes` as a positional filename; yes stays false |
+| `olym gc -keep -1` | Generic invalid-flags message | Explains nonnegative keep and the meaning of zero |
+| Decline `olym destroy -f <fixture>` and repeat with `--delete-data` | Same vague question for both | Prompt says whether data is kept or permanently deleted; both decline with `Cancelled.` and exit 1 before SSH |
+
+Root help now explains creating the stack and adjacent environment file and the check/plan/apply sequence, including first-check network access. Command help uses registered flags and defaults. Invalid flag diagnostics deliberately omit raw parser errors, which can contain supplied values. Unexpected positionals get a separate usage hint. `update -recipes` retains its existing explicit rejection rather than becoming an unknown flag.
+
+No plan formatting change: the current renderer already names changed tools/files, separates drift and secret/image changes, and prints action totals and volume retention. No new commands, dependencies, server behavior, recipe work or onboarding framework.
+
+## Decisions and security
+
+ADR 0062 records command-specific option validation and the argument/help contract. TRD, command reference and apply edge cases agree with it. No format changes.
+
+Reviewed A1–A12 for the touched boundaries. No secret values appear in new help or errors; sentinel tests cover malformed values and unknown flags. `--` cannot accidentally enable `--yes`. Confirmation acceptance, fail-closed defaults, host verification, release checks, server commands and data scope are unchanged. Prompt checks were declined, so no server command ran. No authentication/access-control code, real environment files or developer SSH files were changed. Full security scan and live lab are outside this offline UX pass.
+
+## Verification
+
+Environment: macOS arm64, Go 1.27.3. No packages installed. Private temp root created with `mktemp -d "$HOME/.olympus-cli-test.XXXXXX"`; below, `$UX_TMP` denotes that generated directory, supplied through `TMPDIR` on each test run.
+
+- Regression red check: temporarily ran the new `TestInterspersedArgsTerminator` and `TestCommandHelpAndInvalidOptions` against the original `cli.go`, restoring the edited file afterwards. Failed on literal `--yes` becoming a flag, all help forms and unrelated-option handling, as expected.
+- First implementation check exposed an inserted `--` satisfying a missing value. Fixed it in argument reordering; added `apply plan.json -f` coverage as well as `build -o`.
+- `TMPDIR="$UX_TMP" go test ./internal/cli/...` and `TMPDIR="$UX_TMP" go test -race -short ./internal/cli/...`: pass.
+- `go build -o /tmp/olym ./cmd/olym/`: pass.
+- `go vet ./...`: pass.
+- `gofmt -l .`: pass, empty output.
+- `go test ./...` and `go test -race -short ./...` with the default macOS temp root: fail, including existing unsafe-build-ancestor failures. No permissions changed to bypass them.
+- `TMPDIR="$UX_TMP" go test ./...` and `TMPDIR="$UX_TMP" go test -race -short ./...`: CLI and all other packages pass except three unchanged deploy tests: `TestUploadGeneration/false` reports `deploy: mv failed`, `TestToolEntryReuseAndVerification` reports `deploy: chmod failed`, and `TestUploadActivatorVersionAndPublication/test` reports `deploy: activator must be a Linux ELF binary`. Those fixtures execute Linux commands against the host and reuse the current test executable. Direct host probes confirm BSD `mv` rejects `-T` and BSD `chmod` treats `--` as a path. No product workaround or test suppression added.
+- `golangci-lint run ./...`: skipped after invocation returned command-not-found, exit 127. No installed binary found in standard Homebrew/local/Go bin paths.
+- `/tmp/olym check -f "$UX_TMP/ux-stack.yaml" -recipes testdata/sample/recipes`: pass, `Stack is valid.` The fixture declares one offline sample recipe and no secret references.
+- CLI smoke checks against before/after binaries: help and error outcomes match the table; destroy prompts checked with a generated stack and `n` input only. No prose-mirroring unit tests added.
+- `python3 scripts/check-links.py`, JSON parse of `docs/tracker/progress.json`, and `git diff --check`: pass.
+
+## Parent verification (2026-12-06)
+
+Reviewed the parser, command dispatch, argument terminator handling, regression tests,
+destroy wording and documentation. No blocking issue found. Copied tracked source
+and the implementation diff to an isolated directory on Omarchy, without touching
+its existing checkout or running server commands. With Go 1.27.4 on Linux amd64,
+`go build`, `go vet ./...`, `go test ./...` and
+`go test -race -short ./...` all passed. This includes the three deploy tests
+that failed on macOS. A compiled `apply --help` smoke check also passed.
+Markdown links resolve across 72 files and `git diff --check` passes.
+
+Remaining verification: whole-tree lint on an equipped machine. No host packages
+installed, credentials used or remote deployment performed. Publishing authorized by the owner after review; CI lint verification remains pending.
+
+### Omarchy terminal demonstration (2026-12-06)
+
+Repeated build, CLI unit/race tests, vet and source formatting on Omarchy;
+all exited 0 (Go test results were cached). Captured root help, apply help
+and rejection of `check --delete-data` from the compiled Linux CLI in a
+new temporary directory without a stack. Help returned 0; the invalid option
+returned 1 before stack loading. A PNG renders the captured terminal text;
+it is not a desktop screenshot. No deployment or destructive command ran.

@@ -2,13 +2,11 @@
 
 The Olympus command-line interface is `olym`.
 
-The root help output printed by `olym help` (or `olym` with no arguments) is:
+Run `olym --help`, `olym -h` or `olym help` for the command list and first-run steps. Run `olym <command> --help` or `olym help <command>` for that command's options and defaults. Help exits successfully without loading a stack or contacting a server. Running `olym` without arguments prints root help and exits 1.
 
-```
-usage: olym {check|build|update|plan|apply|status|rollback|gc|destroy} [-f stack.yaml] [-recipes recipes] [-o .olympus/build]
-```
+Create `stack.yaml` and an adjacent `.env` containing the variables it references, then run `olym check`, `olym plan` and `olym apply`. The first check may fetch the recipe catalog and image pins to create `stack.lock`.
 
-An unknown flag prints `invalid flags; use -f, -recipes, -o, -known-hosts and --detailed-exitcode`. That message lists only the common flags. Every flag the CLI accepts (from `internal/cli/cli.go`) is:
+Options apply only to the commands listed below. Invalid options report the command's help invocation without echoing supplied values. Unexpected positional arguments and negative `-keep` values fail before loading the stack.
 
 - `-f <file>`: path to the stack file (defaults to `stack.yaml`).
 - `-recipes <directory>`: local recipe directory override (defaults to the locked catalog).
@@ -23,7 +21,7 @@ An unknown flag prints `invalid flags; use -f, -recipes, -o, -known-hosts and --
 - `-delete-data`: `destroy` only; also delete the project's volumes and data.
 - `--detailed-exitcode`: `plan` only; exit 2 when the plan finds changes.
 
-Single and double dashes are interchangeable (`-yes` and `--yes`).
+Single and double dashes are interchangeable (`-yes` and `--yes`). Options may follow the saved-plan filename. `--` ends option parsing, so `olym apply -- -plan.json` treats `-plan.json` as a filename.
 
 ---
 
@@ -189,7 +187,7 @@ olym gc [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-de
 
 ## destroy
 
-Tears down the deployed Olympus Compose project and stops all containers on the target server over SSH. Asks for confirmation before removing containers.
+Tears down the deployed Olympus Compose project and stops all containers on the target server over SSH. Asks for confirmation before removing containers. The prompt states whether project volumes and server data will be kept or permanently deleted.
 
 ### Usage
 

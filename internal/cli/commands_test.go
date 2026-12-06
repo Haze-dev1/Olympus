@@ -98,3 +98,81 @@ func TestWarnDevActivator(t *testing.T) {
 		})
 	}
 }
+
+func TestInterspersedArgsTerminator(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+		yes  bool
+	}{
+		{"flag after plan", []string{"plan.json", "--yes"}, []string{"plan.json"}, true},
+		{"literal flag filename", []string{"--", "--yes"}, []string{"--yes"}, false},
+		{"terminator after plan", []string{"plan.json", "--", "--yes"}, []string{"plan.json", "--yes"}, false},
+		{"literal dash", []string{"--", "-"}, []string{"-"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := flag.NewFlagSet("apply", flag.ContinueOnError)
+			yes := f.Bool("yes", false, "skip prompt")
+			if err := f.Parse(interspersedArgs(f, tc.args)); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(f.Args(), tc.want) || *yes != tc.yes {
+				t.Fatalf("got args %q, yes %v; want args %q, yes %v", f.Args(), *yes, tc.want, tc.yes)
+			}
+		})
+	}
+}
+
+func TestCommandHelpAndInvalidOptions(t *testing.T) {
+	t.Chdir(t.TempDir()) // Help and option failures must work without a stack.
+	for _, command := range []string{"check", "build", "update", "plan", "apply", "status", "rollback", "gc", "destroy"} {
+		t.Run(command, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			if code := Run([]string{command, "--help"}, &out, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "Usage: olym "+command) || !strings.Contains(out.String(), "-f ") {
+				t.Fatalf("help got code %d, stdout %q, stderr %q", code, out.String(), stderr.String())
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"root help", []string{"--help"}, "First run:"},
+		{"short help", []string{"-h"}, "First run:"},
+		{"help alias", []string{"help"}, "First run:"},
+		{"command help alias", []string{"help", "apply"}, "[plan-file]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			if code := Run(tc.args, &out, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("got code %d, stdout %q, stderr %q; want help containing %q", code, out.String(), stderr.String(), tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"wrong command flag", []string{"check", "--delete-data"}, "olym check --help"},
+		{"apply flag on destroy", []string{"destroy", "--yes"}, "olym destroy --help"},
+		{"missing value", []string{"build", "-o"}, "olym build --help"},
+		{"missing value after plan", []string{"apply", "plan.json", "-f"}, "olym apply --help"},
+		{"invalid integer", []string{"gc", "-keep", "OLYM_SENTINEL_bad_value"}, "olym gc --help"},
+		{"invalid boolean", []string{"apply", "--yes=OLYM_SENTINEL_bad_value"}, "olym apply --help"},
+		{"unknown flag", []string{"status", "--OLYM_SENTINEL_bad_value"}, "olym status --help"},
+		{"negative keep", []string{"gc", "-keep", "-1"}, "-keep must be zero or greater"},
+		{"unexpected positional", []string{"check", "OLYM_SENTINEL_bad_value"}, "Unexpected arguments"},
+		{"terminator preserves positional", []string{"check", "--", "--help"}, "Unexpected arguments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			code := Run(tc.args, &out, &stderr)
+			if code != 1 || out.Len() != 0 || !strings.Contains(stderr.String(), tc.want) || strings.Contains(stderr.String(), "OLYM_SENTINEL_bad_value") || strings.Contains(stderr.String(), "cannot read stack") {
+				t.Fatalf("got code %d, stdout %q, stderr %q; want safe option failure containing %q", code, out.String(), stderr.String(), tc.want)
+			}
+		})
+	}
+}
