@@ -646,8 +646,11 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 			rollback = errors.Join(rollback, fmt.Errorf("taking the project down: %w", e))
 		} else if e := os.Remove(a.currentLink()); e != nil && !errors.Is(e, os.ErrNotExist) {
 			rollback = errors.Join(rollback, fmt.Errorf("removing current: %w", e))
+		} else {
+			// Only a finished cleanup closes the transaction; otherwise the next
+			// command retries it.
+			a.finish(failed.id, StatusRollbackFailed)
 		}
-		a.finish(failed.id, StatusRollbackFailed)
 		return &RollbackFailedError{Activation: cause, Rollback: rollback}
 	}
 	a.logf("generation %s failed: %v; re-activating %s", failed.id, cause, prev.id)
