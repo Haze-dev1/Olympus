@@ -2,14 +2,13 @@
 package stack
 
 import (
-	"bufio"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/Haze-dev1/Olympus/internal/schema"
@@ -64,7 +63,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func ValidName(s string) bool { return namePattern.MatchString(s) }
 
 func Load(file string) (*Stack, *schema.Document) {
-	b, err := os.ReadFile(file)
+	b, err := ReadLimited(file)
 	if err != nil {
 		d := &schema.Document{File: file}
 		d.Add("", "cannot read stack file")
@@ -140,6 +139,9 @@ func Parse(file string, b []byte) (*Stack, *schema.Document) {
 			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
 				d.Add(p+"/url", "expected HTTP(S) URL without credentials")
 			}
+			if err == nil && u.Scheme == "http" && len(m.Headers) > 0 {
+				d.Add(p+"/url", "an MCP server with headers must use https")
+			}
 			if len(m.Args) > 0 || len(m.Env) > 0 {
 				d.Add(p, "HTTP MCP cannot have args or env")
 			}
@@ -156,51 +158,49 @@ func Parse(file string, b []byte) (*Stack, *schema.Document) {
 	}
 	if s.Server.ConfirmTimeout != "" {
 		dur, err := time.ParseDuration(s.Server.ConfirmTimeout)
-		if err != nil || dur <= 0 {
-			d.Add("/server/confirm_timeout", "expected positive duration")
+		if err != nil || dur <= 0 || dur > MaxConfirmTimeout {
+			d.Add("/server/confirm_timeout", "expected a positive duration of at most 24h")
 		}
 	}
 	return &s, d
 }
+
+// MaxConfirmTimeout bounds how long the activator waits for a confirmation.
+const MaxConfirmTimeout = 24 * time.Hour
+
 func fullReference(s string) bool { a := schema.Variables(s); return len(a) == 1 && s == "${"+a[0]+"}" }
 
-// CheckEnv scans names only. Values are neither stored nor returned to evaluation.
-// Process environment fallback is deliberately absent in the offline slice.
+// CheckEnv reports missing or malformed variables. Values are discarded here:
+// they are never stored or returned to evaluation.
 func CheckEnv(d *schema.Document, stackFile string) {
 	if len(d.References) == 0 {
 		return
 	}
 	file := filepath.Join(filepath.Dir(stackFile), ".env")
-	f, err := os.Open(file)
-	names := map[string]bool{}
-	if err == nil {
-		defer f.Close()
-		scanner := bufio.NewScanner(f)
-		scanner.Buffer(make([]byte, 4096), 4<<20)
-		line := 0
-		for scanner.Scan() {
-			line++
-			s := strings.TrimSpace(scanner.Text())
-			if s == "" || strings.HasPrefix(s, "#") {
-				continue
-			}
-			key, _, ok := strings.Cut(s, "=")
-			key = strings.TrimSpace(key)
-			if !ok || !envName.MatchString(key) {
-				d.Errors = append(d.Errors, schema.Diagnostic{File: file, Line: line, Column: 1, Message: "expected NAME=value"})
-				continue
-			}
-			names[key] = true
-		}
-		if scanner.Err() != nil {
-			d.Errors = append(d.Errors, schema.Diagnostic{File: file, Line: line + 1, Column: 1, Message: "cannot read environment names"})
-		}
+	needed := map[string]bool{}
+	for name := range d.References {
+		needed[name] = true
+	}
+	values, line, err := ReadEnv(file, needed)
+	if err != nil {
+		d.Errors = append(d.Errors, schema.Diagnostic{File: file, Line: line, Column: 1, Message: err.Error()})
 	}
 	for _, name := range schema.Keys(d.References) {
-		if !names[name] {
+		if _, ok := values[name]; !ok {
 			for _, p := range d.References[name] {
 				d.Add(p, "missing variable "+name+" in "+file)
 			}
 		}
 	}
+}
+
+// ReadLimited reads a user-supplied input, stopping just past the 4 MiB document
+// limit so an oversized file is rejected without being held in memory.
+func ReadLimited(file string) ([]byte, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 4<<20+1))
 }

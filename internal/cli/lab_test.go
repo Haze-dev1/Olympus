@@ -468,7 +468,8 @@ templates:
 	runRemote("docker", "volume", "inspect", "olympus_one_data")
 	runRemote("test", "-d", "/var/lib/olympus")
 	run("destroy", 0, "--delete-data", "-activator", binary)
-	if _, _, e := c.Run(ctx, remote.Sudo([]string{"test", "-e", "/var/lib/olympus"}), nil); e == nil {
+	// Only the lock file remains; unlinking it could let two runs hold different locks.
+	if out, _, e := c.Run(ctx, remote.Sudo([]string{"find", "/var/lib/olympus", "-mindepth", "1", "-not", "-name", "lock"}), nil); e != nil || len(out) > 0 {
 		t.Fatal("delete-data kept server state")
 	}
 	runRemote("docker", "inspect", "olympus-lab-unrelated")

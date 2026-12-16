@@ -20,9 +20,11 @@ func (c *Client) UseServer(ctx context.Context) error {
 	}
 	c.sudo = string(b) != "0\n" && string(b) != "0"
 	if c.sudo {
-		_, err = c.run(ctx, []string{"true"}, nil)
+		if _, err = c.run(ctx, []string{"true"}, nil); err != nil {
+			return errors.New("deploy: passwordless sudo required: sudo -n true")
+		}
 	}
-	return err
+	return nil
 }
 
 func (c *Client) GC(ctx context.Context, keep int) ([]byte, error) {

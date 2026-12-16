@@ -64,7 +64,22 @@ func Dial(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	callback, err := hostKeyCallback(cfg.KnownHosts, cfg.Confirm)
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	// The connection deadline covers the whole handshake, not only the TCP
+	// dial. It is lifted while the operator reads a host-key prompt.
+	var raw net.Conn
+	var confirm ConfirmFunc
+	if cfg.Confirm != nil {
+		confirm = func(host, fingerprint string) bool {
+			_ = raw.SetDeadline(time.Time{})
+			defer func() { _ = raw.SetDeadline(time.Now().Add(timeout)) }()
+			return cfg.Confirm(host, fingerprint)
+		}
+	}
+	callback, err := hostKeyCallback(cfg.KnownHosts, confirm)
 	if err != nil {
 		closeIf(agentConn)
 		return nil, err
@@ -76,18 +91,41 @@ func Dial(cfg Config) (*Client, error) {
 	if len(cfg.HostKeyAlgorithms) == 0 {
 		cfg.HostKeyAlgorithms = knownAlgorithms(addr, cfg.KnownHosts)
 	}
-	conn, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
+	conn, err := handshake(addr, timeout, &raw, &ssh.ClientConfig{
 		HostKeyAlgorithms: cfg.HostKeyAlgorithms,
 		User:              cfg.User,
 		Auth:              auth,
 		HostKeyCallback:   callback,
-		Timeout:           cfg.Timeout,
 	})
 	if err != nil {
 		closeIf(agentConn)
 		return nil, fmt.Errorf("remote: connect to %s@%s: %w", cfg.User, addr, err)
 	}
 	return &Client{conn: conn, agent: agentConn}, nil
+}
+
+const defaultTimeout = 30 * time.Second
+
+func handshake(addr string, timeout time.Duration, raw *net.Conn, config *ssh.ClientConfig) (*ssh.Client, error) {
+	nc, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return nil, err
+	}
+	*raw = nc
+	if err = nc.SetDeadline(time.Now().Add(timeout)); err != nil {
+		nc.Close()
+		return nil, err
+	}
+	sc, channels, requests, err := ssh.NewClientConn(nc, addr, config)
+	if err != nil {
+		nc.Close()
+		return nil, err
+	}
+	if err = nc.SetDeadline(time.Time{}); err != nil {
+		sc.Close()
+		return nil, err
+	}
+	return ssh.NewClient(sc, channels, requests), nil
 }
 
 // Close ends the connection.
@@ -113,6 +151,10 @@ func (c *Client) Run(ctx context.Context, args []string, stdin io.Reader) (stdou
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+	// A server that stops answering can stall opening or starting a session, so
+	// cancellation closes the connection underneath them.
+	started := context.AfterFunc(ctx, func() { _ = c.conn.Close() })
+	defer started()
 	session, err := c.conn.NewSession()
 	if err != nil {
 		return nil, nil, fmt.Errorf("remote: open session: %w", err)
@@ -127,6 +169,8 @@ func (c *Client) Run(ctx context.Context, args []string, stdin io.Reader) (stdou
 	if err := session.Start(joinArgs(args)); err != nil {
 		return nil, nil, fmt.Errorf("remote: start %s: %w", args[0], err)
 	}
+	// Once running, cancellation ends only this session.
+	started()
 	done := make(chan error, 1)
 	go func() { done <- session.Wait() }()
 	select {

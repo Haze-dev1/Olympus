@@ -27,25 +27,29 @@ Recipes ship in [`recipes/`](recipes/) for Hermes, OpenClaw, OpenBot, Claude Cod
 Download the tarball matching your operating system and architecture from [GitHub Releases](https://github.com/Haze-dev1/Olympus/releases):
 
 ```sh
-# Detect OS and architecture
+# Runs in a subshell that stops at the first failure, so nothing is installed
+# unless the download is verified. Requires the GitHub CLI, signed in.
+(
+set -eu
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
 VERSION="0.1.0" # or desired version
+ARCHIVE="olym_${VERSION}_${OS}_${ARCH}.tar.gz"
+BASE="https://github.com/Haze-dev1/Olympus/releases/download/v${VERSION}"
 
-# Download release archive and checksums
-curl -fsSL -O "https://github.com/Haze-dev1/Olympus/releases/download/v${VERSION}/olym_${VERSION}_${OS}_${ARCH}.tar.gz"
-curl -fsSL -O "https://github.com/Haze-dev1/Olympus/releases/download/v${VERSION}/SHA256SUMS"
+cd "$(mktemp -d)"
+curl -fsSL -O "${BASE}/${ARCHIVE}"
+curl -fsSL -O "${BASE}/SHA256SUMS"
 
-# Verify checksum
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum --ignore-missing -c SHA256SUMS
-elif command -v shasum >/dev/null 2>&1; then
-  shasum -a 256 --ignore-missing -c SHA256SUMS
-fi
+# The provenance check proves the release workflow built this file.
+gh attestation verify "${ARCHIVE}" --repo Haze-dev1/Olympus \
+  --signer-workflow Haze-dev1/Olympus/.github/workflows/release.yml
+if command -v sha256sum >/dev/null 2>&1; then SUM="sha256sum"; else SUM="shasum -a 256"; fi
+grep "  ${ARCHIVE}\$" SHA256SUMS | $SUM -c -
 
-# Extract and install binary to PATH
-tar -xzf "olym_${VERSION}_${OS}_${ARCH}.tar.gz"
+tar -xzf "${ARCHIVE}"
 sudo install -m 0755 olym olym-activator_linux_amd64 olym-activator_linux_arm64 /usr/local/bin/
+)
 ```
 
 Verify the installation:

@@ -1,7 +1,7 @@
 # Security review
 
-- **Status:** In progress — F1 live verification and F4 remain open; 2026-11-22 release-review findings 2, 5, 6 and 7 fixed on branch; R5 resolved (OLY-66)
-- **Updated:** 2026-11-22
+- **Status:** In progress — 2026-12-16 pre-v1 review fixed on branch `fix/release-review-findings` (uncommitted); live lab verification pending
+- **Updated:** 2026-12-16
 
 OLY-33 records the pre-release source review in [the report](../../security/review-2026-11-06.md). No product fixes were made. ADR reviewed; no decision is introduced by a findings-only review. `govulncheck ./...` found no reachable vulnerabilities and one non-reachable module advisory. Build and vet passed; gofmt was clean; the full suite failed on the three known macOS cases `TestUploadGeneration`, `TestUploadActivatorVersionAndPublication`, and `TestToolEntryReuseAndVerification`. No QEMU lab, live release or server testing was performed. Relative Markdown links and anchors in `docs/` resolved, and tracker JSON parsed successfully.
 
@@ -73,3 +73,25 @@ Finding 6 is closed by documentation only: the catalog entry and expanded-size l
 Finding 7 is fixed in `internal/lock`: `Resolve` now fetches the index for a digest-pinned reference by its digest, verifies the returned bytes match that digest, and records the platforms. The preflight warning can now be cleared with `olym update`; a mismatched registry response fails the update. [ADR 0061](../../ADR.md#0061-resolve-platforms-for-digest-pinned-images-on-update) amends 0044.
 
 Red-before evidence and the full validation result are in `REPORT.md` at the worktree root. No lab run: no server-side behavior changed, and these fixes are covered by focused unit tests plus the full offline suite. The release-review file itself remains unchanged; its status table is updated at merge. Fix-verification verdict: **fixed** for all four findings (root cause, sibling instances, no new surface, legitimate paths intact).
+
+## 2026-12-16 pre-v1 review (Pi security, OMP edge cases)
+
+Reports at `cf37c72`: Pi found H1 (Compose interpolation escape), H2 (shared network with unauthenticated OpenCode), F4, M1–M10, L1–L2; OMP found E01–E24. Fixed on branch `fix/release-review-findings` from `development` at `cf37c72`. ADR 0063 records the durable changes.
+
+Fixed: H1, H2, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, L1, L2, F4 docs, E01 (recovery on the next server command), E02 (destroy forgets current), E03–E09, E11–E13, E15–E19, E21–E24, and E10/E16 in part.
+
+Not fixed: E01 boot-time recovery (needs a unit in /etc, conflicts with A11; owner decision); E02 containers removed by hand are not detected by plan; E10 wall-clock steps during confirmation; E14 port conflicts are matched by number, not address and protocol; E20 MCP error messages and listing retained volumes.
+
+Verification: H1 repro re-run with the fixed binary. `docker compose config` keeps `$${X:-..}` literal and the bind stays under the store (before: resolved to host `/etc/hostname`). `go build`, `go vet ./...`, `go vet -tags=lab ./...`, `go test -race ./...` and `gofmt -l` pass. New regression tests: Compose escaping, per-tool networks, interrupted activation reverted by gc, destroy forgets current, rollback refuses changed secrets, store entry repair. Goldens under `testdata/` regenerated. **Not run:** the QEMU lab (`TestLabM1`, `TestLabRealStack`) was not run (the owner declined it in this session), so networks, recovery, destroy and init changes are unverified on a real server.
+
+### Re-review round 1 (2026-12-16)
+
+Pi and OMP re-reviewed the fixed tree (reports in the session scratchpad). Both confirmed H1 and H2 are fixed for newly rendered generations, and found regressions in the new code, now fixed: legacy unfinished state misread as committed (journal flag), recovery/destroy blocked by missing candidate files (file check moved to start time), in-place store repair outside the lock (removed; E08 is now refused with a remedy), GC deleting entries or activators a fresh upload reuses, late probe success accepted, timely confirmation rejected when observed late, delete-data lab assertion updated for the retained lock file. New tests: legacy journal reverted, destroy with a damaged candidate. Full `go test ./...`, race on activate/deploy, vet and lab-tag vet pass.
+
+Still open from the re-review (accepted for now, need owner decision or a later slice): rollback to a pre-fix generation restores its shared network and unescaped Compose; rollback compares secret names, not environment mappings (M1/E11); no fsync of journal for power loss; uploads and payloads are not leased against `destroy --delete-data`; registry realm has no issuer allowlist (M7); release build still runs in the signing job (M9); E02 hand-removed containers, E10 wall clock, E14, E16, E20; process-env fallback skips value checks (N06); no GC-reuse regression test.
+
+### Re-review round 2 (2026-12-16)
+
+Pi and OMP confirmed N1 (legacy journal), N3 (repair removed), N6, N7 and E07 fixed. Fixed after round 2: GC treats every entry a fresh upload reuses as referenced (OMP reproduced the old-entry deletion); the refused-drift message no longer suggests destroy and apply; recovery with a damaged first candidate restores secrets and lets destroy proceed; automatic revert takes the project down instead of starting a base with missing files. Not re-reviewed after these last changes. Full tests, vet, lab-tag vet and race (activate, deploy, cli) pass.
+
+Accepted tradeoff: the waiter accepts a confirmation file before checking expiry (otherwise a timely confirmation is rolled back). A `Confirm` stalled between its deadline check and its write can be accepted slightly late (E10). Still open in addition to round 1's list: E08 drift needs a locked repair path; no request leases against GC/destroy during upload (E04 partly); keep-data destroy has no rollback floor; GC/destroy recovery shares no time budget (N07); SSH cancellation reuses the closing connection for cleanup (N08); no-op apply and status do not report a pending journal (N04).

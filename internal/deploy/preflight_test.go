@@ -35,7 +35,8 @@ func preflightConn(t *testing.T, responses map[string]string, failing map[string
 	f := &fakeConn{}
 	f.run = func(args []string, _ io.Reader) ([]byte, []byte, error) {
 		command := strings.Join(args, " ")
-		if failing[command] {
+		// Absent before the first apply, like the real paths.
+		if failing[command] || command == "df -kP /var/lib/docker" || command == "df -kP /var/lib/olympus" {
 			return nil, nil, errors.New("failed")
 		}
 		out, ok := responses[command]
@@ -68,7 +69,7 @@ func TestPreflightPassesHealthyServer(t *testing.T) {
 	if len(report.Warnings) != 0 {
 		t.Fatalf("unexpected warnings %v", report.Warnings)
 	}
-	want := []string{cmdOS, cmdUname, cmdMemory, cmdDisk}
+	want := []string{cmdOS, cmdUname, cmdMemory, cmdDisk, "df -kP /var/lib/docker", "df -kP /var/lib/olympus"}
 	if len(f.calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", f.calls, want)
 	}

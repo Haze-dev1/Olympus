@@ -237,4 +237,10 @@ func (c Checker) client() *http.Client {
 }
 
 // defaultClient bounds one attempt; the activator owns the overall timeout.
-var defaultClient = &http.Client{Timeout: 5 * time.Second}
+// It never follows a redirect or uses a proxy: only the declared loopback
+// endpoint may answer for a tool.
+var defaultClient = &http.Client{
+	Timeout:       5 * time.Second,
+	Transport:     &http.Transport{Proxy: nil},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}

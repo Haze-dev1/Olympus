@@ -135,12 +135,22 @@ func (c *Client) Preflight(ctx context.Context, req PreflightRequest) (Preflight
 	if err != nil {
 		warnings = append(warnings, "cannot read free disk space; skipped the disk check")
 	} else if free, ok := parseDF(out); ok {
+		where := diskPath
+		// Docker and Olympus may be on their own filesystems. Neither exists
+		// before the first apply.
+		for _, p := range []string{"/var/lib/docker", root} {
+			if out, err := c.run(ctx, []string{"df", "-kP", p}, nil); err == nil {
+				if n, ok := parseDF(out); ok && n < free {
+					free, where = n, p
+				}
+			}
+		}
 		report.DiskBytes = free
 		switch {
 		case free < minDiskFree:
-			problems = append(problems, fmt.Sprintf("only %s free on %s; images cannot be pulled until space is freed", humanBytes(free), diskPath))
+			problems = append(problems, fmt.Sprintf("only %s free on %s; images cannot be pulled until space is freed", humanBytes(free), where))
 		case free < warnDiskFree:
-			warnings = append(warnings, fmt.Sprintf("%s free on %s; images and volumes may not fit", humanBytes(free), diskPath))
+			warnings = append(warnings, fmt.Sprintf("%s free on %s; images and volumes may not fit", humanBytes(free), where))
 		}
 	} else {
 		warnings = append(warnings, "cannot parse free disk space; skipped the disk check")

@@ -41,13 +41,8 @@ func (a *Activator) serverKey() ([]byte, error) {
 	if _, err = rand.Read(b); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return nil, errors.New("activate: cannot create server key")
-	}
-	_, err = f.Write(b)
-	closeErr := f.Close()
-	if err != nil || closeErr != nil {
+	// Atomic: a full disk must not leave a short key that breaks every later run.
+	if err := writeFile(p, b, 0o600); err != nil {
 		return nil, errors.New("activate: cannot write server key")
 	}
 	return b, nil

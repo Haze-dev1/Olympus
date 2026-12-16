@@ -1,5 +1,5 @@
 {
-  "id": "sha256-e007b01f6a7f0c6da33d90d2c7e41731ffebc544f6ca165398927903b4fb3b05",
+  "id": "sha256-68494250972892464eaf270898d1049815aabbe058b6d00a9637a72ccab2b9f3",
   "inputs": {
     "recipes": "sha256-870905ee571a45b930f1774884bee14f52f63aefce11e33d7ce69828720d4b6b"
   },
@@ -12,7 +12,7 @@
         "/root/.olympus-build/package-lock.json": "sha256-07f71ebc953b423e1b627f79842a0042a5b2f37cac4d4cfe286f32b49401eba2",
         "/root/.olympus-build/package.json": "sha256-b77493f6fd4b00226b3fca9aed37ec462012a4954e4cf596f3adc20a4bb28d0a"
       },
-      "hash": "sha256-75a7d0ba5c8827b698af8f2a7e1e30fb423d1ab708eab01b33419fd1fd1cfc83",
+      "hash": "sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c",
       "health": {
         "command": [
           "codex",
@@ -32,7 +32,7 @@
         "/opt/data/skills/.olympus-managed-files": "sha256-6010f28d44d93f45e923ed30b6879219b49abe1092286b1aaba8fe724088fc03",
         "/opt/data/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-464360da8765f65f86c7cc88dfe36b39cde2b030811b590218049e08580a0551",
+      "hash": "sha256-2cf5bbcc25d6c8c9eead572278a6d0058b22d493362fc57900a2b5c2f2e813de",
       "health": {
         "command": [
           "hermes",
@@ -53,7 +53,7 @@
         "/root/.config/opencode/opencode.json": "sha256-9765633802f5a3692220f9d994f73c87edee3ba4965559ee1de1b0f9cdcf536a",
         "/root/.config/opencode/skill/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-22a7a39d4b146b1099ff1c58b5a9d13a788b4a45b40a43db00c0f1ad8612b61b",
+      "hash": "sha256-083c333b156cc396e9ae274bce1409cb85be385500369c014787eae90acae98f",
       "health": {
         "http": {
           "path": "/global/health",

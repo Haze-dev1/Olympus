@@ -148,7 +148,7 @@ olym status [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsaf
 
 ## rollback
 
-Instructs the server activator over SSH to revert the active generation to the previously deployed generation, restoring container configurations and previous secret files under health-checked supervision.
+Instructs the server activator over SSH to revert the active generation to the previously deployed generation, restoring container configurations under health-checked supervision. Rollback refuses if a tool's secret names differ between the two generations (secret values are not kept); apply the older stack file instead.
 
 ### Usage
 

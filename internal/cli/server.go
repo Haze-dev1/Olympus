@@ -112,12 +112,14 @@ func server(args []string, out, stderr io.Writer) int {
 		}
 	})
 	var err error
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour+*timeout) // pulls, health checks and the confirmation window
+	defer cancel()
 	switch args[0] {
 	case "activate":
 		if flags.NArg() != 1 {
 			return 1
 		}
-		err = a.Activate(context.Background(), flags.Arg(0))
+		err = a.Activate(ctx, flags.Arg(0))
 	case "confirm":
 		if flags.NArg() != 2 {
 			return 1
@@ -127,7 +129,7 @@ func server(args []string, out, stderr io.Writer) int {
 		if flags.NArg() != 0 {
 			return 1
 		}
-		err = a.Rollback(context.Background())
+		err = a.Rollback(ctx)
 	case "gc":
 		if flags.NArg() != 0 {
 			return 1
@@ -171,6 +173,10 @@ func server(args []string, out, stderr io.Writer) int {
 	}
 	// Errors from payload decoding may include input bytes. Keep the CLI output
 	// generic; the activator log contains only validated operational events.
+	if errors.Is(err, activate.ErrNoPrevious) {
+		fmt.Fprintln(stderr, err)
+		return 6
+	}
 	if locked, ok := errors.AsType[*activate.LockedError](err); ok {
 		fmt.Fprintln(stderr, locked)
 		return 4

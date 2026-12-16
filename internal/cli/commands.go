@@ -27,6 +27,8 @@ type savedPlan struct {
 	Current      string                       `json:"current"`
 	Server       string                       `json:"server"`
 	Fingerprints map[string]map[string]string `json:"fingerprints"`
+	// Baseline is what the server held when the plan was approved.
+	Baseline map[string]map[string]string `json:"baseline"`
 }
 
 func ask(prompt string, stderr io.Writer) bool {
@@ -99,9 +101,9 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 		fingerprints[name] = fp
 		changed[name] = !reflect.DeepEqual(fp, previous[name]) && (len(fp) > 0 || len(previous[name]) > 0)
 	}
-	snapshot := savedPlan{Version: 1, Generation: g.Manifest.ID, Current: current.ID, Server: cfg.User + "@" + cfg.Host, Fingerprints: fingerprints}
+	snapshot := savedPlan{Version: 1, Generation: g.Manifest.ID, Current: current.ID, Server: cfg.User + "@" + cfg.Host, Fingerprints: fingerprints, Baseline: previous}
 	if saved != "" {
-		b, e := os.ReadFile(saved)
+		b, e := stack.ReadLimited(saved)
 		if e != nil {
 			return fail(errors.New("cannot read saved plan"))
 		}
@@ -140,7 +142,8 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 		}
 		return 0
 	}
-	if len(diff.Changes) == 0 {
+	// A new CLI version has to install its activator even when no tool changes.
+	if len(diff.Changes) == 0 && current.Olym == g.Manifest.Olym {
 		fmt.Fprintln(out, "No changes.")
 		return 0
 	}

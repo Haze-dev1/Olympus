@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Haze-dev1/Olympus/internal/schema"
 	"github.com/Haze-dev1/Olympus/internal/stack"
@@ -215,6 +216,12 @@ func Parse(file string, b []byte) (*Recipe, *schema.Document) {
 			d.Add("/health/timeout", "expected positive duration")
 		}
 	}
+	if r.Health.Timeout != "" && r.Health.HTTP == nil && len(r.Health.Command) == 0 {
+		d.Add("/health", "a health block needs an HTTP or command check")
+	}
+	if r.Health.HTTP != nil && !slices.Contains(r.Ports, r.Health.HTTP.Port) {
+		d.Add("/health/http/port", "health port must be one of the recipe's ports")
+	}
 	if r.Health.HTTP != nil && len(r.Health.Command) > 0 {
 		d.Add("/health", "choose HTTP or command health check")
 	}
@@ -273,7 +280,7 @@ func (r *Recipe) RuntimeOptions() Runtime {
 
 // CleanAbsolute reports whether a path is clean, absolute, and free of directory traversal.
 func CleanAbsolute(p string) bool {
-	return strings.HasPrefix(p, "/") && !strings.Contains(p, "\\") && path.Clean(p) == p && !hasDotDot(p)
+	return strings.HasPrefix(p, "/") && !strings.Contains(p, "\\") && path.Clean(p) == p && !hasDotDot(p) && !hasControl(p)
 }
 
 // SafeRelative reports whether a path is a non-empty relative path free of traversal.
@@ -290,6 +297,10 @@ var shellSafeRe = regexp.MustCompile(`^/[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*$`
 // schemeRe matches a URL scheme such as https: in a path that must name a file
 // inside the recipe folder.
 var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+func hasControl(p string) bool {
+	return strings.IndexFunc(p, func(r rune) bool { return !unicode.IsGraphic(r) }) >= 0
+}
 
 func hasDotDot(p string) bool {
 	return slices.Contains(strings.Split(p, "/"), "..")

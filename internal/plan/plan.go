@@ -241,14 +241,14 @@ func (d Diff) Print(out io.Writer) {
 						for _, k := range f.Keys {
 							parts = append(parts, fmt.Sprintf("%s %s", k.Path, k.Kind))
 						}
-						fmt.Fprintf(out, "  ~ %-16s config: %s (%s)\n", c.Name, f.Path, strings.Join(parts, ", "))
+						fmt.Fprintf(out, "  ~ %-16s config: %s (%s)\n", c.Name, shown(f.Path), strings.Join(parts, ", "))
 					} else {
-						fmt.Fprintf(out, "  ~ %-16s config: %s\n", c.Name, f.Path)
+						fmt.Fprintf(out, "  ~ %-16s config: %s\n", c.Name, shown(f.Path))
 					}
 				}
 			} else {
 				for _, f := range c.Files {
-					fmt.Fprintf(out, "  ~ %-16s config: %s\n", c.Name, f)
+					fmt.Fprintf(out, "  ~ %-16s config: %s\n", c.Name, shown(f))
 				}
 			}
 			if !c.Secret && !c.Image && len(c.Files) == 0 && len(c.Drift) == 0 {
@@ -256,7 +256,7 @@ func (d Diff) Print(out io.Writer) {
 			}
 		}
 		for _, f := range c.Drift {
-			fmt.Fprintf(out, "  ! %-16s drift: %s changed on server\n", c.Name, f)
+			fmt.Fprintf(out, "  ! %-16s drift: %s changed on server\n", c.Name, shown(f))
 		}
 	}
 	fmt.Fprintf(out, "\n%d unchanged. %d to restart, %d to add, %d to remove. Volumes are kept.\n", d.Unchanged, restart, add, remove)
@@ -453,4 +453,12 @@ func ReadCurrentFiles(ctx context.Context, read func(context.Context, string, st
 		}
 	}
 	return out
+}
+
+// shown quotes a file name that could move the cursor or fake a plan line.
+func shown(p string) string {
+	if strings.ContainsFunc(p, func(r rune) bool { return !strconv.IsPrint(r) }) {
+		return strconv.QuoteToASCII(p)
+	}
+	return p
 }
