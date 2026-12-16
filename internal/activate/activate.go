@@ -469,8 +469,16 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	}
 	// No transaction is open now, so any set-aside secrets are stale and
 	// must not be restored by an interrupted rollback.
-	if bk, err := a.pendingBackup(); err == nil {
+	bk, err := a.pendingBackup()
+	if err == nil && len(bk.tools) > 0 {
 		a.discardSecrets(bk)
+		bk, err = a.pendingBackup()
+		if err == nil && len(bk.tools) > 0 {
+			err = errors.New("activate: cannot remove stale secret backups")
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 
 	cur, n, ok, err := a.current()
@@ -631,15 +639,16 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 	}
 	if err := a.checkFiles(prev); err != nil {
 		a.logf("cannot re-activate %s: %v", prev.id, err)
-		if e := a.revertDown(ctx, failed, cause); !errors.As(e, new(*RolledBackError)) {
-			return e
-		}
-		// The project is down, so nothing is current any more.
-		if e := os.Remove(a.currentLink()); e != nil && !errors.Is(e, os.ErrNotExist) {
-			a.logf("removing current failed: %v", e)
+		// Take the project down and forget current before closing the
+		// transaction, so a kill in between leaves it to be recovered.
+		rollback := err
+		if e := a.Runner.Down(ctx, failed.composeFile()); e != nil {
+			rollback = errors.Join(rollback, fmt.Errorf("taking the project down: %w", e))
+		} else if e := os.Remove(a.currentLink()); e != nil && !errors.Is(e, os.ErrNotExist) {
+			rollback = errors.Join(rollback, fmt.Errorf("removing current: %w", e))
 		}
 		a.finish(failed.id, StatusRollbackFailed)
-		return &RollbackFailedError{Activation: cause, Rollback: err}
+		return &RollbackFailedError{Activation: cause, Rollback: rollback}
 	}
 	a.logf("generation %s failed: %v; re-activating %s", failed.id, cause, prev.id)
 	// The containers of the previous generation still hold the values the

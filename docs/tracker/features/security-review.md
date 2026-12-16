@@ -99,3 +99,5 @@ Accepted tradeoff: the waiter accepts a confirmation file before checking expiry
 ### PR #79 review (2026-12-16)
 
 Pi and OMP both blocked on the same three Medium defects in the round-2 follow-ups, now fixed: recovery of an unreadable first candidate closed the journal without stopping it (now tears down by project label and stays pending if that fails); a revert whose base lacks files reported "rolled back" and kept `current` (now reports rollback failed and clears `current`); rollback could later restore stale secret backups from a confirmed apply (now discards them before journaling). Tests, vet, lab-tag vet and race (activate, cli) pass.
+
+Follow-up: both flagged two crash windows in that fix, now closed: rollback refuses to journal unless stale backups are removed, and a revert whose base cannot start takes the project down and clears `current` before writing its one terminal state.
