@@ -271,8 +271,7 @@ func (a *Activator) recoverInterrupted(ctx context.Context) error {
 		failed = cur
 	}
 	err = a.revertOrDown(ctx, failed, errors.New("interrupted"), bk)
-	var rolledBack *RolledBackError
-	if errors.As(err, &rolledBack) {
+	if _, ok := errors.AsType[*RolledBackError](err); ok {
 		return nil
 	}
 	return err
@@ -368,8 +367,7 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	// A1/A5: secrets arrive in a root-only file and are gone before Compose runs.
 	bk, err := a.installSecrets(t)
 	if err != nil {
-		var failed *RollbackFailedError
-		if errors.As(err, &failed) {
+		if _, ok := errors.AsType[*RollbackFailedError](err); ok {
 			a.finish(t.id, StatusRollbackFailed)
 		} else {
 			a.finish(t.id, StatusRolledBack)
