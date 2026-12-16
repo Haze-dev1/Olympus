@@ -250,9 +250,17 @@ func (a *Activator) recoverInterrupted(ctx context.Context) error {
 	failed, err := a.load(state.ID)
 	if err != nil {
 		if !ok {
-			// Nothing to bring back: put the old secret files back and close the
-			// transaction, so destroy can still take the project down.
+			// Nothing to bring back: stop whatever the candidate started, by
+			// project label, then put the old secret files back. Until both
+			// work the transaction stays open.
 			a.logf("generation %s was interrupted and cannot be read: %v", state.ID, err)
+			down, ok := a.Runner.(interface{ DownProject(context.Context) error })
+			if !ok {
+				return fmt.Errorf("activate: cannot take down interrupted generation %s", state.ID)
+			}
+			if err := down.DownProject(ctx); err != nil {
+				return fmt.Errorf("activate: take down interrupted generation %s: %w", state.ID, err)
+			}
 			if err := a.restoreSecrets(bk); err != nil {
 				return err
 			}
@@ -459,6 +467,11 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if err := a.recoverInterrupted(ctx); err != nil {
 		return err
 	}
+	// No transaction is open now, so any set-aside secrets are stale and
+	// must not be restored by an interrupted rollback.
+	if bk, err := a.pendingBackup(); err == nil {
+		a.discardSecrets(bk)
+	}
 
 	cur, n, ok, err := a.current()
 	if err != nil {
@@ -618,7 +631,15 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 	}
 	if err := a.checkFiles(prev); err != nil {
 		a.logf("cannot re-activate %s: %v", prev.id, err)
-		return a.revertDown(ctx, failed, cause)
+		if e := a.revertDown(ctx, failed, cause); !errors.As(e, new(*RolledBackError)) {
+			return e
+		}
+		// The project is down, so nothing is current any more.
+		if e := os.Remove(a.currentLink()); e != nil && !errors.Is(e, os.ErrNotExist) {
+			a.logf("removing current failed: %v", e)
+		}
+		a.finish(failed.id, StatusRollbackFailed)
+		return &RollbackFailedError{Activation: cause, Rollback: err}
 	}
 	a.logf("generation %s failed: %v; re-activating %s", failed.id, cause, prev.id)
 	// The containers of the previous generation still hold the values the

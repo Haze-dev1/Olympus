@@ -193,6 +193,13 @@ func server(args []string, out, stderr io.Writer) int {
 	return 1
 }
 
+func (c quietCompose) DownProject(ctx context.Context) error {
+	if c.Compose.DownProject(ctx) != nil {
+		return errors.New("compose down failed")
+	}
+	return nil
+}
+
 func (c quietCompose) Recreate(ctx context.Context, p string, tools []string) error {
 	if c.Compose.Recreate(ctx, p, tools) != nil {
 		return errors.New("compose recreate failed")
