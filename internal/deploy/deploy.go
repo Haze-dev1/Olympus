@@ -197,7 +197,12 @@ func (c *Client) uploadEntry(ctx context.Context, entry string, files map[string
 	}
 	destination := root + "/store/" + entry
 	if _, err = c.run(ctx, []string{"test", "-e", destination}, nil); err == nil {
-		return c.verifyFiles(ctx, destination, files)
+		if c.verifyFiles(ctx, destination, files) != nil {
+			// Running containers mount this entry, so it is never rewritten
+			// outside the activator's lock.
+			return errors.New("deploy: " + destination + " was changed on the server and is in use; Olympus will not overwrite it. Restore or remove it by hand, then apply again")
+		}
+		return nil
 	}
 	suffix, err := randomName()
 	if err != nil {
@@ -510,7 +515,9 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 			case "3":
 				return 3, errors.New("deploy: activation failed; server rolled back")
 			case "4":
-				return 4, errors.New("deploy: server lock is held")
+				return 4, errors.New("deploy: another olym run holds the server lock; try again when it finishes")
+			case "6":
+				return 1, errors.New("deploy: no previous generation can be restored: none exists, or its secrets differ; apply the older stack file instead")
 			case "5":
 				return 5, errors.New("deploy: activation failed and the server could not roll back; it may be down")
 			}
@@ -564,7 +571,12 @@ type CommandError struct {
 }
 
 // Error returns the formatted failure description for the failed deploy command.
-func (e *CommandError) Error() string { return "deploy: " + e.Operation + " failed" }
+func (e *CommandError) Error() string {
+	if e.Code == 4 {
+		return "deploy: another olym run holds the server lock; try again when it finishes"
+	}
+	return "deploy: " + e.Operation + " failed"
+}
 
 // ExitCode extracts the exit code from an error returned by deploy commands, defaulting to 1.
 func ExitCode(err error) int {

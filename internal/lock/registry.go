@@ -5,13 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -172,7 +175,7 @@ func (r Resolver) manifest(ctx context.Context, endpoint, repo string) ([]byte, 
 	if resp.StatusCode == http.StatusUnauthorized {
 		challenge := resp.Header.Get("WWW-Authenticate")
 		resp.Body.Close()
-		token, err := r.token(ctx, challenge, repo)
+		token, err := r.token(ctx, challenge, resp.Request.URL.Host, repo)
 		if err != nil {
 			return nil, "", err
 		}
@@ -205,7 +208,7 @@ func (r Resolver) manifest(ctx context.Context, endpoint, repo string) ([]byte, 
 	return body, strings.TrimSpace(mediaType), nil
 }
 
-func (r Resolver) token(ctx context.Context, challenge, repo string) (string, error) {
+func (r Resolver) token(ctx context.Context, challenge, registry, repo string) (string, error) {
 	if !strings.HasPrefix(challenge, "Bearer ") {
 		return "", fmt.Errorf("lock: registry requires authentication (%s)", challenge)
 	}
@@ -215,7 +218,9 @@ func (r Resolver) token(ctx context.Context, challenge, repo string) (string, er
 		return "", fmt.Errorf("lock: registry auth challenge has no realm")
 	}
 	u, err := url.Parse(realm)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+	// The registry chooses this URL and the request leaves the operator's
+	// machine: require TLS, and no local address unless it is the registry's own.
+	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || r.Scheme != "http")) || (localHost(u.Hostname()) && u.Host != registry) {
 		return "", fmt.Errorf("lock: invalid registry auth realm %q", realm)
 	}
 	q := u.Query()
@@ -257,6 +262,14 @@ func (r Resolver) token(ctx context.Context, challenge, repo string) (string, er
 	return "", fmt.Errorf("lock: token endpoint returned no token")
 }
 
+func localHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified())
+}
+
 func parseChallenge(s string) map[string]string {
 	params := map[string]string{}
 	for part := range strings.SplitSeq(s, ",") {
@@ -285,9 +298,21 @@ func (r Resolver) get(ctx context.Context, endpoint, token string) (*http.Respon
 	return resp, nil
 }
 
+func defaultClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 10 || (req.URL.Scheme != "https" && via[0].URL.Scheme == "https") {
+				return errors.New("lock: refused registry redirect")
+			}
+			return nil
+		},
+	}
+}
+
 func (r Resolver) client() *http.Client {
 	if r.Client != nil {
 		return r.Client
 	}
-	return http.DefaultClient
+	return defaultClient()
 }

@@ -1206,11 +1206,14 @@ func TestGCKeepsManifestToolEntries(t *testing.T) {
 	entry := tool()
 	entry.Files["/config"] = generation.Hash([]byte("config"))
 	id := f.addGeneration(t, "kept", map[string]generation.Tool{"demo": entry}, "services: {}\n")
-	f.activate(t, id)
 	dir := filepath.Join(f.Root, "store", entry.Hash)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "files"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "files", "config"), []byte("config"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.activate(t, id)
 	if _, err := f.GC(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}

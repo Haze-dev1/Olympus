@@ -1,5 +1,5 @@
 {
-  "id": "sha256-b30930d25f620dadc683b2c79a0be660c620d722ffe55dccda169e57645c873d",
+  "id": "sha256-ae36496056c1dd645d4bbb79c0f8d04e364af250432b9d2f9eecf74d6fe74dc1",
   "inputs": {
     "recipes": "sha256-3ce6d07a1c074cba8a86ec8d8e11ceb6238a4e67d6a9121df876a426d3014ae2"
   },
@@ -13,7 +13,7 @@
         "/root/.pi/agent/mcp.json": "sha256-cb25d562f30323513dfad7dec91bba1a638dd9d286fcfbb609a29512f60c5775",
         "/root/.pi/agent/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-fa296d358018689ce68d3f0168e3154a23483212d64a98d11431611cdba3a6b5",
+      "hash": "sha256-20157405ec8cf7c4df1de96a0b3a141eff76ec63b9ccc7a9c5f28ac38331d086",
       "health": {
         "command": [
           "pi",

@@ -81,6 +81,22 @@ func (c Compose) Down(ctx context.Context, composeFile string) error {
 	return c.run(ctx, c.args(composeFile, "down", "--remove-orphans"))
 }
 
+// DownProject removes every container labelled for the project, for when no
+// compose file can be read (A11: nothing outside the project is touched).
+func (c Compose) DownProject(ctx context.Context) error {
+	//nolint:gosec // G204: fixed arguments and the constant project name (A2)
+	out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+Project).Output()
+	if err != nil {
+		return err
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return nil
+	}
+	//nolint:gosec // G204: container ids printed by docker for the project filter (A2)
+	return exec.CommandContext(ctx, "docker", append([]string{"rm", "-f", "--"}, ids...)...).Run()
+}
+
 // Exec runs a command inside one tool's container (A8).
 func (c Compose) Exec(ctx context.Context, composeFile, tool string, args []string) error {
 	return c.run(ctx, c.args(composeFile, append([]string{"exec", "-T", tool}, args...)...))
@@ -237,4 +253,10 @@ func (c Checker) client() *http.Client {
 }
 
 // defaultClient bounds one attempt; the activator owns the overall timeout.
-var defaultClient = &http.Client{Timeout: 5 * time.Second}
+// It never follows a redirect or uses a proxy: only the declared loopback
+// endpoint may answer for a tool.
+var defaultClient = &http.Client{
+	Timeout:       5 * time.Second,
+	Transport:     &http.Transport{Proxy: nil},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}

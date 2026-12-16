@@ -413,7 +413,13 @@ func TestTOMLSeedRetainsInteger(t *testing.T) {
 
 func TestUnchangedToolKeepsMountSource(t *testing.T) {
 	in := sample(t)
-	in.Stack.Agents["second"] = in.Stack.Agents["research"]
+	// A second instance needs its own host port.
+	other := *in.Recipes["observatory"]
+	other.Ports = []int{9999}
+	in.Recipes["other"], in.Templates["other"] = &other, in.Templates["observatory"]
+	extra := in.Stack.Agents["research"]
+	extra.Recipe = "other"
+	in.Stack.Agents["second"] = extra
 	first, err := Build(in)
 	if err != nil {
 		t.Fatal(err)

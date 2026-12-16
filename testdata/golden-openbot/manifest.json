@@ -1,5 +1,5 @@
 {
-  "id": "sha256-30dbf7e2f63fa84700c4fe2b2269a9b0b8594d93a70712f55d0bab09a477db9f",
+  "id": "sha256-7b0dbd57f718a01a0593090efbf74d6554db22cdb28be03e06b112976694fac5",
   "inputs": {
     "recipes": "sha256-64e5f7a3e637bc965aa08fc6cb2cf54c06cfda9f551e583390d0907f5eae1795"
   },
@@ -9,7 +9,7 @@
       "files": {
         "/data/.olympus/seccomp.json": "sha256-665289e6a1c41045f55166d0b01993c929f71df78e3a3b264f3252bb8e0b3d9e"
       },
-      "hash": "sha256-ef6019b00e686f1948891a40dcc8dfb70154191caabe6f43447fbfc0e052c42d",
+      "hash": "sha256-1806f31bbc6bb3d80ece892d0606341c0460c2eff13f8ffa45092e0a7d64d678",
       "health": {
         "command": [
           "openbot",

@@ -110,6 +110,9 @@ func (a *Activator) Destroy(ctx context.Context, data bool) error {
 		return err
 	}
 	defer lock.Close()
+	if err := a.recoverInterrupted(ctx); err != nil {
+		return err
+	}
 	t, _, ok, err := a.current()
 	if err != nil {
 		return err
@@ -143,7 +146,26 @@ func (a *Activator) Destroy(ctx context.Context, data bool) error {
 		if filepath.Clean(a.root()) == "/" {
 			return fmt.Errorf("destroy: invalid root")
 		}
-		return os.RemoveAll(a.root())
+		// The lock file stays: removing it would let another run lock a new one
+		// while this one is still deleting.
+		entries, err := os.ReadDir(a.root())
+		if err != nil {
+			return fmt.Errorf("destroy: %w", err)
+		}
+		for _, entry := range entries {
+			if entry.Name() == "lock" {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(a.root(), entry.Name())); err != nil {
+				return fmt.Errorf("destroy: %w", err)
+			}
+		}
+		return nil
+	}
+	// Nothing is deployed now, so the next apply must start it all again.
+	// Numbered generations and the store stay.
+	if err := os.Remove(a.currentLink()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("destroy: %w", err)
 	}
 	return nil
 }

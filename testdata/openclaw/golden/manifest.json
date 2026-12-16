@@ -1,5 +1,5 @@
 {
-  "id": "sha256-23b741df3b65a66b504c293f0a1e0aab028f1a2ff34142701cafbd36f89788a2",
+  "id": "sha256-1c15293bb26162a1cc1ff303a9e8cce455104f1ba583bb096bc9140ca8c94533",
   "inputs": {
     "recipes": "sha256-1f97f6d114240bca74b3d64de9a6fc14d2f218f7f73e15e919e36bf942b7a64c"
   },
@@ -9,7 +9,7 @@
       "files": {
         "/home/node/.openclaw/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-34b90a1fbc04d5122de6db829e20730d2f9e3d077bf4a26525ea0640267de74a",
+      "hash": "sha256-e20df1b7de7bfb5a65ce33ee1927e9a4b962239ff084d09d6da71ce4471650e9",
       "health": {
         "http": {
           "path": "/healthz",

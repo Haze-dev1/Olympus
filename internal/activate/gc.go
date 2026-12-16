@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // GCResult reports what a collection removed.
@@ -40,6 +41,9 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 		return result, err
 	}
 	defer endLog()
+	if err := a.recoverInterrupted(ctx); err != nil {
+		return result, err
+	}
 
 	numbers, err := a.generations()
 	if err != nil {
@@ -49,7 +53,7 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 	if err != nil {
 		return result, err
 	}
-	kept := make(map[int]bool, keep+1)
+	kept := map[int]bool{}
 	for i, n := range numbers {
 		if i < keep || (haveCurrent && n == current) {
 			kept[n] = true
@@ -93,6 +97,39 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 		}
 	}
 
+	// Entries that a generation being collected used are safe to delete. Any
+	// other unreferenced entry may belong to an apply that has uploaded but not
+	// yet taken the lock, so it gets a grace period.
+	retired := map[string]bool{}
+	for _, n := range numbers {
+		if kept[n] {
+			continue
+		}
+		t, ok, err := a.number(n)
+		if err != nil || !ok {
+			continue // unreadable old generations fall back to the grace period
+		}
+		retired["gen-"+t.id] = true
+		for _, tool := range t.manifest.Tools {
+			retired[tool.Hash] = true
+		}
+	}
+	// A generation uploaded within the grace period may reuse a retired
+	// entry; its apply has not taken the lock yet.
+	for _, entry := range func() []os.DirEntry { e, _ := os.ReadDir(filepath.Join(a.root(), "store")); return e }() {
+		id, ok := strings.CutPrefix(entry.Name(), "gen-")
+		if !ok || referenced[entry.Name()] || !a.recent(filepath.Join(a.root(), "store", entry.Name())) {
+			continue
+		}
+		if t, err := a.load(id); err == nil {
+			referenced[entry.Name()] = true
+			for _, tool := range t.manifest.Tools {
+				referenced[tool.Hash] = true
+			}
+		}
+	}
+	a.sweepPayloads()
+
 	entries, err := os.ReadDir(filepath.Join(a.root(), "store"))
 	if err != nil {
 		return result, fmt.Errorf("activate: read store: %w", err)
@@ -106,6 +143,9 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 			continue
 		}
 		path := filepath.Join(a.root(), "store", entry.Name())
+		if !retired[entry.Name()] && a.recent(path) {
+			continue
+		}
 		size := dirSize(path)
 		if err := os.RemoveAll(path); err != nil {
 			return result, fmt.Errorf("activate: delete store entry %s: %w", entry.Name(), err)
@@ -142,6 +182,9 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 			continue
 		}
 		p := filepath.Join(binDir, entry.Name())
+		if a.recent(p) {
+			continue // another CLI version may have just uploaded and verified it
+		}
 		size := dirSize(p)
 		if err := os.Remove(p); err != nil {
 			return result, err
@@ -152,6 +195,33 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 	sort.Ints(result.Generations)
 	sort.Strings(result.Entries)
 	return result, nil
+}
+
+// uploadGrace is how long an upload may sit before the lock is taken.
+const uploadGrace = time.Hour
+
+func (a *Activator) recent(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	age := a.clock().Now().Sub(info.ModTime())
+	return age >= 0 && age < uploadGrace
+}
+
+// sweepPayloads removes secret payloads abandoned by a dropped connection.
+func (a *Activator) sweepPayloads() {
+	paths, err := filepath.Glob(filepath.Join(a.root(), "secrets-*.incoming"))
+	if err != nil {
+		return
+	}
+	for _, p := range paths {
+		if !a.recent(p) {
+			if err := os.Remove(p); err != nil {
+				a.logf("removing an abandoned secrets payload failed: %v", err)
+			}
+		}
+	}
 }
 
 // storeRefPattern matches the store entries a generated Compose file mounts.

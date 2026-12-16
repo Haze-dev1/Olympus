@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // File is the contents of stack.lock. Map keys are written in sorted order by
@@ -33,7 +34,10 @@ type Input struct {
 // "os/architecture" pairs the resolved index contains, so the apply preflight
 // can compare them with the server without contacting a registry again.
 type Tool struct {
-	Image     string   `json:"image"`
+	Image string `json:"image"`
+	// Ref is the unresolved reference the pin was made from. A recipe that now
+	// asks for a different image must not silently reuse the old digest.
+	Ref       string   `json:"ref,omitempty"`
 	ImageTag  string   `json:"image_tag,omitempty"`
 	Platforms []string `json:"platforms,omitempty"`
 }
@@ -107,9 +111,12 @@ func canonicalPlatforms(in []string) []string {
 
 // Read parses a lock file, rejecting unknown fields and trailing data.
 func Read(path string) (*File, error) {
-	data, err := os.ReadFile(path)
+	data, err := readLimited(path)
 	if err != nil {
 		return nil, fmt.Errorf("lock: read: %w", err)
+	}
+	if err := rejectDuplicateKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
+		return nil, fmt.Errorf("lock: parse %s: %w", path, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -179,4 +186,66 @@ func Write(path string, f *File) error {
 		return fmt.Errorf("lock: replace %s: %w", path, err)
 	}
 	return nil
+}
+
+// Matches reports whether the pin was made for the image ref now asked for.
+// Locks written before Ref existed can only be compared by repository.
+func (t Tool) Matches(ref string) bool {
+	if t.Ref != "" {
+		return t.Ref == ref
+	}
+	return repository(t.Image) == repository(ref)
+}
+
+func repository(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	return ref
+}
+
+func readLimited(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 4<<20+1))
+	if err == nil && len(data) > 4<<20 {
+		err = errors.New("file exceeds 4 MiB")
+	}
+	return data, err
+}
+
+// rejectDuplicateKeys consumes one JSON value. encoding/json keeps the last of
+// two equal keys, which would accept a badly merged lock.
+func rejectDuplicateKeys(dec *json.Decoder) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if delim == '{' {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			name, _ := key.(string)
+			if seen[strings.ToLower(name)] {
+				return fmt.Errorf("duplicate key %q", name)
+			}
+			seen[strings.ToLower(name)] = true
+		}
+		if err := rejectDuplicateKeys(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
 }

@@ -242,19 +242,31 @@ func prepare(ctx context.Context, s *stack.Stack, file, local, command string, o
 		return empty, errors.New(sb.String())
 	}
 	inputs.Revision = revision
+	if pinned != nil && !refresh {
+		for _, name := range schema.Keys(s.Tools()) {
+			tool := s.Tools()[name]
+			ref, err := eval.Image(inputs.Recipes[tool.Recipe].Image, tool.ImageTag)
+			if err != nil {
+				return empty, fmt.Errorf("%s: %w", name, err)
+			}
+			if !pinned.Tools[name].Matches(ref) {
+				return empty, fmt.Errorf("%s: recipe image differs from stack.lock; run olym update", name)
+			}
+		}
+	}
 	if refresh {
 		pinned = &lock.File{Version: 1, Inputs: map[string]lock.Input{"recipes": input}, Tools: map[string]lock.Tool{}}
 		for _, name := range schema.Keys(s.Tools()) {
 			tool := s.Tools()[name]
-			image, err := eval.Image(inputs.Recipes[tool.Recipe].Image, tool.ImageTag)
+			ref, err := eval.Image(inputs.Recipes[tool.Recipe].Image, tool.ImageTag)
 			if err != nil {
 				return empty, fmt.Errorf("%s: %w", name, err)
 			}
-			image, platforms, err := resolver.Resolve(ctx, image)
+			image, platforms, err := resolver.Resolve(ctx, ref)
 			if err != nil {
 				return empty, err
 			}
-			pinned.Tools[name] = lock.Tool{Image: image, ImageTag: tool.ImageTag, Platforms: platforms}
+			pinned.Tools[name] = lock.Tool{Image: image, Ref: ref, ImageTag: tool.ImageTag, Platforms: platforms}
 		}
 		if command == "check" {
 			inputs.Images = map[string]string{}

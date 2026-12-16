@@ -94,7 +94,7 @@ func (g *Generation) Write(dir string) (result error) {
 	for ancestor := abs; ; ancestor = filepath.Dir(ancestor) {
 		info, e := os.Lstat(ancestor)
 		if e == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
-			return fmt.Errorf("unsafe build directory ancestor")
+			return fmt.Errorf("unsafe build directory ancestor %s is a symlink or not a directory; pass the physical path with -o", ancestor)
 		}
 		if e != nil && !os.IsNotExist(e) {
 			return fmt.Errorf("cannot inspect build directory")

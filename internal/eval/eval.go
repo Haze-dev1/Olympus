@@ -44,6 +44,7 @@ type Service struct {
 	ShmSize     string             `json:"shm_size,omitempty"`
 	StopGrace   string             `json:"stop_grace_period,omitempty"`
 	SecurityOpt []string           `json:"security_opt,omitempty"`
+	Networks    []string           `json:"networks,omitempty"`
 	Labels      map[string]string  `json:"labels"`
 }
 
@@ -72,6 +73,7 @@ type Compose struct {
 	Name     string                       `json:"name"`
 	Services map[string]Service           `json:"services"`
 	Volumes  map[string]map[string]string `json:"volumes,omitempty"`
+	Networks map[string]map[string]string `json:"networks,omitempty"`
 }
 
 // Inputs are collected before evaluation. Keeping file IO outside Build makes
@@ -182,7 +184,8 @@ func Load(s *stack.Stack, root, stackDir string) (Inputs, []schema.Diagnostic) {
 // Build evaluates inputs into a complete generation artifact containing Compose definitions and files.
 func Build(in Inputs) (*generation.Generation, error) {
 	g := &generation.Generation{Files: map[string][]byte{}, Manifest: generation.Manifest{Version: 1, Olym: Version, Inputs: map[string]string{}, Tools: map[string]generation.Tool{}}}
-	compose := Compose{Name: "olympus", Services: map[string]Service{}, Volumes: map[string]map[string]string{}}
+	compose := Compose{Name: "olympus", Services: map[string]Service{}, Volumes: map[string]map[string]string{}, Networks: map[string]map[string]string{}}
+	hostPorts := map[int]string{}
 	catalog := map[string]any{}
 	for _, key := range schema.Keys(in.Recipes) {
 		catalog[key] = struct {
@@ -207,7 +210,7 @@ func Build(in Inputs) (*generation.Generation, error) {
 		environment := map[string]string{}
 		maps.Copy(environment, r.Env)
 		opts := r.RuntimeOptions()
-		service := Service{Image: r.Image, User: r.User, Restart: "unless-stopped", Command: r.Command, Environment: environment, Labels: map[string]string{"org.olympus.tool": name}, ShmSize: opts.ShmSize, StopGrace: opts.StopGracePeriod}
+		service := Service{Image: r.Image, User: r.User, Restart: "unless-stopped", Command: r.Command, Environment: environment, Networks: []string{name}, Labels: map[string]string{"org.olympus.tool": name}, ShmSize: opts.ShmSize, StopGrace: opts.StopGracePeriod}
 		if opts.NoNewPrivileges {
 			service.SecurityOpt = append(service.SecurityOpt, "no-new-privileges:true")
 		}
@@ -225,8 +228,13 @@ func Build(in Inputs) (*generation.Generation, error) {
 			service.Image = image
 		}
 		baseRef := service.Image
+		compose.Networks[name] = map[string]string{}
 
 		for _, port := range r.Ports {
+			if other, taken := hostPorts[port]; taken {
+				return nil, fmt.Errorf("%s and %s both publish host port %d; deploy only one of them", other, name, port)
+			}
+			hostPorts[port] = name
 			service.Ports = append(service.Ports, fmt.Sprintf("127.0.0.1:%d:%d", port, port))
 		}
 		for _, p := range entry.Ports.Public {
@@ -416,6 +424,11 @@ func Build(in Inputs) (*generation.Generation, error) {
 			if allowEnv == "" {
 				return nil, fmt.Errorf("%s: channel requires an allow environment variable", name)
 			}
+			for _, id := range append(slices.Clone(c.Allow), c.Roles...) {
+				if id == "" || id == "*" || strings.ContainsAny(id, ", \t\r\n") {
+					return nil, fmt.Errorf("%s: channel %s: each allow and role entry must name one user or role", name, channel)
+				}
+			}
 			service.Environment[allowEnv] = strings.Join(c.Allow, ",")
 			if len(c.Roles) > 0 {
 				rolesEnv := support.Env["roles"]
@@ -423,6 +436,18 @@ func Build(in Inputs) (*generation.Generation, error) {
 					return nil, fmt.Errorf("%s: channel %q does not support roles", name, channel)
 				}
 				service.Environment[rolesEnv] = strings.Join(c.Roles, ",")
+			}
+		}
+		// A bot token passed only under secrets would start the bot without
+		// its allow-list (A10).
+		for _, channel := range schema.Keys(r.Supports.Channels) {
+			if _, configured := entry.Channels[channel]; configured {
+				continue
+			}
+			for _, sn := range schema.Keys(entry.Secrets) {
+				if r.Secrets[sn].Env == r.Supports.Channels[channel].Env["token"] {
+					return nil, fmt.Errorf("%s: secret %q is a bot token; configure channels.%s with an allow-list", name, sn, channel)
+				}
 			}
 		}
 		var skillCopies []string
@@ -573,8 +598,8 @@ func Build(in Inputs) (*generation.Generation, error) {
 		// rendered file read-only and copies it into the tool volume first.
 		if len(copies) > 0 {
 			initName := name + "-init"
-			if _, exists := compose.Services[initName]; exists {
-				return nil, fmt.Errorf("%s: init service name collides", name)
+			if _, exists := in.Stack.Tools()[initName]; exists {
+				return nil, fmt.Errorf("%s: setup service name collides with tool %s; rename one", name, initName)
 			}
 			init := Service{
 				Image:       service.Image,
@@ -582,6 +607,7 @@ func Build(in Inputs) (*generation.Generation, error) {
 				User:        r.User,
 				Restart:     "no",
 				SecurityOpt: service.SecurityOpt,
+				Networks:    service.Networks,
 				Labels:      map[string]string{"org.olympus.tool": name, "org.olympus.role": "init"},
 			}
 			for _, m := range service.Volumes {
@@ -590,7 +616,7 @@ func Build(in Inputs) (*generation.Generation, error) {
 				}
 			}
 			var script strings.Builder
-			script.WriteString(prune)
+			script.WriteString("set -eu\n" + checkPathScript + prune)
 			for i, dst := range copies {
 				source := ""
 				for j := 0; j < len(service.Volumes); j++ {
@@ -605,23 +631,21 @@ func Build(in Inputs) (*generation.Generation, error) {
 				}
 				staging := fmt.Sprintf("/olympus-init/%d", i)
 				init.Volumes = append(init.Volumes, Mount{Type: "bind", Source: source, Target: staging, ReadOnly: true})
-				if prune != "" {
-					fmt.Fprintf(&script, "check_path '%s'\n", dst)
-				}
+				fmt.Fprintf(&script, "check_path '%s'\n", dst)
 				if prune != "" && dst == path.Join(r.Supports.Skills.Dir, skillLedger) {
 					fmt.Fprintf(&script, "check_path '%s.next'\nmkdir -p '%s' && cp '%s' '%s.next' && mv -f '%s.next' '%s'%s\n", dst, path.Dir(dst), staging, dst, dst, dst, copyFailure)
 				} else {
 					fmt.Fprintf(&script, "mkdir -p '%s' && cp '%s' '%s'%s\n", path.Dir(dst), staging, dst, copyFailure)
 				}
 			}
-			init.Entrypoint = []string{"/bin/sh", "-c", strings.ReplaceAll(script.String(), "$", "$$")}
+			init.Entrypoint = []string{"/bin/sh", "-c", script.String()}
 			compose.Services[initName] = init
 			service.DependsOn = map[string]Depends{initName: {Condition: "service_completed_successfully"}}
 		}
 		g.Manifest.Tools[name] = tool
 		compose.Services[name] = service
 	}
-	g.Files["compose.yaml"], err = encode.Marshal("yaml", compose)
+	g.Files["compose.yaml"], err = marshalCompose(compose)
 	if err != nil {
 		return nil, err
 	}
@@ -630,6 +654,40 @@ func Build(in Inputs) (*generation.Generation, error) {
 	}
 	return g, nil
 }
+
+// marshalCompose is the only place the model becomes Compose input. Compose
+// interpolates "$" in every string, so all values are escaped here: what was
+// validated and hashed is then exactly what Compose uses.
+func marshalCompose(c Compose) ([]byte, error) {
+	b, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	var model any
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	if err = decoder.Decode(&model); err != nil {
+		return nil, err
+	}
+	return encode.Marshal("yaml", escapeInterpolation(model))
+}
+
+func escapeInterpolation(v any) any {
+	switch v := v.(type) {
+	case string:
+		return strings.ReplaceAll(v, "$", "$$")
+	case []any:
+		for i := range v {
+			v[i] = escapeInterpolation(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = escapeInterpolation(v[k])
+		}
+	}
+	return v
+}
+
 func runtimeReferences(values map[string]string, names map[string]string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, key := range schema.Keys(values) {

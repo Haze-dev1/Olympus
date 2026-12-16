@@ -1,4 +1,6 @@
 name: olympus
+networks:
+  research: {}
 services:
   research:
     env_file:
@@ -8,6 +10,8 @@ services:
     image: ghcr.io/example/observatory:1.2.0
     labels:
       org.olympus.tool: research
+    networks:
+    - research
     ports:
     - 127.0.0.1:8642:8642
     restart: unless-stopped
@@ -17,11 +21,11 @@ services:
       target: /opt/observatory
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-57119d0b14379af3285bb5205bbf27bf9c775839da7e140e17abc9e2b6999602/files/opt/observatory/SOUL.md
+      source: /var/lib/olympus/store/sha256-75871b1abc366252c40b7130a42d5a0fe28a5c8c8b49957dc2eb82698aff3136/files/opt/observatory/SOUL.md
       target: /opt/observatory/SOUL.md
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-57119d0b14379af3285bb5205bbf27bf9c775839da7e140e17abc9e2b6999602/files/opt/observatory/config.yaml
+      source: /var/lib/olympus/store/sha256-75871b1abc366252c40b7130a42d5a0fe28a5c8c8b49957dc2eb82698aff3136/files/opt/observatory/config.yaml
       target: /opt/observatory/config.yaml
       type: bind
 volumes:

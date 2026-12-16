@@ -44,12 +44,14 @@ const (
 	// DefaultHealthTimeout is the per-tool health timeout from TRD 8.5.
 	DefaultHealthTimeout = 120 * time.Second
 	postInstallTimeout   = 120 * time.Second
+	revertTimeout        = 15 * time.Minute
 	// DefaultKeep is how many generations `gc` keeps by default.
 	DefaultKeep = 5
 )
 
 // Status values in state.json.
 const (
+	StatusActivating = "activating" // secrets or containers are being changed
 	StatusAwaiting   = "awaiting-confirm"
 	StatusConfirmed  = "confirmed"
 	StatusRolledBack = "rolled-back"
@@ -140,6 +142,12 @@ type State struct {
 	Status   string    `json:"status"`
 	Nonce    string    `json:"nonce,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
+	// Base is the generation number that was current when the change began.
+	// A different current number means the change was committed.
+	Base int `json:"base,omitempty"`
+	// Journal marks a state written by an activator that records Base. An
+	// older unfinished state is never taken as committed.
+	Journal bool `json:"journal,omitempty"`
 }
 
 // pending is the confirmation file Confirm writes and Activate waits for.
@@ -211,12 +219,103 @@ func (t target) composeFile() string { return filepath.Join(t.dir, "compose.yaml
 
 var idPattern = regexp.MustCompile(`^sha256-[0-9a-f]{64}$`)
 
+// recoverInterrupted undoes an activation or rollback whose process died,
+// from a reboot or a kill, before committing. The caller holds the lock, so an
+// unfinished state has no live owner.
+func (a *Activator) recoverInterrupted(ctx context.Context) error {
+	state, err := a.readState()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if state.Status != StatusActivating && state.Status != StatusAwaiting {
+		return nil
+	}
+	cur, n, ok, err := a.current()
+	if err != nil {
+		return err
+	}
+	bk, err := a.pendingBackup()
+	if err != nil {
+		return err
+	}
+	if ok && state.Journal && n != state.Base {
+		a.discardSecrets(bk)
+		a.finish(cur.id, StatusConfirmed)
+		return nil
+	}
+	a.logf("generation %s was interrupted before it was confirmed; reverting", state.ID)
+	failed, err := a.load(state.ID)
+	if err != nil {
+		if !ok {
+			// Nothing to bring back: stop whatever the candidate started, by
+			// project label, then put the old secret files back. Until both
+			// work the transaction stays open.
+			a.logf("generation %s was interrupted and cannot be read: %v", state.ID, err)
+			down, ok := a.Runner.(interface{ DownProject(context.Context) error })
+			if !ok {
+				return fmt.Errorf("activate: cannot take down interrupted generation %s", state.ID)
+			}
+			if err := down.DownProject(ctx); err != nil {
+				return fmt.Errorf("activate: take down interrupted generation %s: %w", state.ID, err)
+			}
+			if err := a.restoreSecrets(bk); err != nil {
+				return err
+			}
+			a.finish(state.ID, StatusRollbackFailed)
+			return nil
+		}
+		// The candidate is damaged; the base generation is what comes back.
+		failed = cur
+	}
+	err = a.revertOrDown(ctx, failed, errors.New("interrupted"), bk)
+	if _, ok := errors.AsType[*RolledBackError](err); ok {
+		return nil
+	}
+	return err
+}
+
+// pendingBackup finds the secrets an unfinished activation set aside.
+func (a *Activator) pendingBackup() (*secretsBackup, error) {
+	entries, err := os.ReadDir(filepath.Join(a.root(), "secrets"))
+	if err != nil {
+		return nil, fmt.Errorf("activate: read secrets: %w", err)
+	}
+	bk := &secretsBackup{}
+	for _, entry := range entries {
+		if tool, ok := strings.CutSuffix(entry.Name(), ".previous"); ok && stack.ValidName(tool) {
+			bk.tools = append(bk.tools, tool)
+			bk.changed = append(bk.changed, tool)
+		}
+	}
+	return bk, nil
+}
+
+// begin records that the server is about to change, before anything does.
+func (a *Activator) begin(id string) error {
+	_, n, ok, err := a.current()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		n = 0
+	}
+	return a.writeState(State{Request: a.Request, Version: 1, ID: id, Status: StatusActivating, Base: n, Journal: true})
+}
+
 // Activate brings the generation up and, if it stays healthy, waits for
 // Confirm before pointing current at it. Any failure after Compose ran
 // re-activates the previous generation and returns a RolledBackError.
 func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err := a.ensureRoot(); err != nil {
 		return err
+	}
+	// A refused or failed activation must not leave its secrets on disk. The
+	// path is unique to this request; a shared default is left to its owner.
+	if a.Payload != "" {
+		defer os.Remove(a.PayloadPath())
 	}
 	if a.Runner == nil {
 		return errors.New("activate: no Compose runner")
@@ -231,6 +330,9 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 		return err
 	}
 	defer endLog()
+	if err := a.recoverInterrupted(ctx); err != nil {
+		return err
+	}
 
 	if a.ExpectedCurrent != nil {
 		cur, _, ok, e := a.current()
@@ -246,13 +348,30 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 		}
 	}
 	t, err := a.load(id)
+	if err == nil {
+		err = a.checkFiles(t)
+	}
 	if err != nil {
 		return err
 	}
 	a.logf("activating generation %s", t.id)
+	// Drop copies left by a finished run so recovery cannot mistake them.
+	if stale, err := a.pendingBackup(); err != nil {
+		return err
+	} else {
+		a.discardSecrets(stale)
+	}
+	if err := a.begin(t.id); err != nil {
+		return err
+	}
 	// A1/A5: secrets arrive in a root-only file and are gone before Compose runs.
 	bk, err := a.installSecrets(t)
 	if err != nil {
+		if _, ok := errors.AsType[*RollbackFailedError](err); ok {
+			a.finish(t.id, StatusRollbackFailed)
+		} else {
+			a.finish(t.id, StatusRolledBack)
+		}
 		return err
 	}
 	var changed []string
@@ -273,7 +392,11 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
-	state := State{Request: a.Request, Version: 1, ID: t.id, Status: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
+	_, base, _, err := a.current()
+	if err != nil {
+		return a.revertOrDown(ctx, t, err, bk)
+	}
+	state := State{Journal: true, Base: base, Request: a.Request, Version: 1, ID: t.id, Status: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
 	if err := a.writeState(state); err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
@@ -288,8 +411,8 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
-	a.discardSecrets(bk)
 	a.finish(t.id, StatusConfirmed)
+	a.discardSecrets(bk)
 	a.logf("generation %s is live as generations/%d", t.id, n)
 	return nil
 }
@@ -339,6 +462,22 @@ func (a *Activator) Rollback(ctx context.Context) error {
 		return err
 	}
 	defer endLog()
+	if err := a.recoverInterrupted(ctx); err != nil {
+		return err
+	}
+	// No transaction is open now, so any set-aside secrets are stale and
+	// must not be restored by an interrupted rollback.
+	bk, err := a.pendingBackup()
+	if err == nil && len(bk.tools) > 0 {
+		a.discardSecrets(bk)
+		bk, err = a.pendingBackup()
+		if err == nil && len(bk.tools) > 0 {
+			err = errors.New("activate: cannot remove stale secret backups")
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 
 	cur, n, ok, err := a.current()
 	if err != nil {
@@ -354,7 +493,13 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("%w: %s is the first generation", ErrNoPrevious, cur.id)
 	}
+	if err := a.compatibleSecrets(prev); err != nil {
+		return err
+	}
 	a.logf("rolling back from %s to %s", cur.id, prev.id)
+	if err := a.begin(prev.id); err != nil {
+		return err
+	}
 	if err := a.start(ctx, prev); err != nil {
 		return a.revertOrDown(ctx, prev, err, nil)
 	}
@@ -366,7 +511,7 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if err != nil {
 		return a.revertOrDown(ctx, prev, err, nil)
 	}
-	state := State{Request: a.Request, Version: 1, ID: prev.id, Status: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
+	state := State{Journal: true, Base: n, Request: a.Request, Version: 1, ID: prev.id, Status: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
 	if err := a.writeState(state); err != nil {
 		return a.revertOrDown(ctx, prev, err, nil)
 	}
@@ -466,6 +611,9 @@ func (a *Activator) revertDown(ctx context.Context, failed target, cause error) 
 // current points at, or takes the project down when the failed generation was
 // the first one. It reports RolledBackError only when that worked.
 func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error, bk *secretsBackup) error {
+	// The activation's deadline may be what failed; the revert gets its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revertTimeout)
+	defer cancel()
 	if restoreErr := a.restoreSecrets(bk); restoreErr != nil {
 		// The previous values are not back in place, so the failed generation
 		// may be running with the new ones. Take the project down rather than
@@ -487,6 +635,22 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 	if !ok {
 		return a.revertDown(ctx, failed, cause)
 	}
+	if err := a.checkFiles(prev); err != nil {
+		a.logf("cannot re-activate %s: %v", prev.id, err)
+		// Take the project down and forget current before closing the
+		// transaction, so a kill in between leaves it to be recovered.
+		rollback := err
+		if e := a.Runner.Down(ctx, failed.composeFile()); e != nil {
+			rollback = errors.Join(rollback, fmt.Errorf("taking the project down: %w", e))
+		} else if e := os.Remove(a.currentLink()); e != nil && !errors.Is(e, os.ErrNotExist) {
+			rollback = errors.Join(rollback, fmt.Errorf("removing current: %w", e))
+		} else {
+			// Only a finished cleanup closes the transaction; otherwise the next
+			// command retries it.
+			a.finish(failed.id, StatusRollbackFailed)
+		}
+		return &RollbackFailedError{Activation: cause, Rollback: rollback}
+	}
 	a.logf("generation %s failed: %v; re-activating %s", failed.id, cause, prev.id)
 	// The containers of the previous generation still hold the values the
 	// failed activation replaced, so recreate exactly those tools once their
@@ -498,6 +662,32 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 	}
 	a.finish(failed.id, StatusRolledBack)
 	return &RolledBackError{Cause: cause}
+}
+
+// compatibleSecrets refuses a rollback that would hand an older generation a
+// secret it never declared, or start it without one it needs. Values are not
+// archived, so only an apply of the matching stack can change the set.
+func (a *Activator) compatibleSecrets(t target) error {
+	if err := a.checkFiles(t); err != nil {
+		return err
+	}
+	for _, tool := range schema.Keys(t.manifest.Tools) {
+		var installed []string
+		entries, err := os.ReadDir(a.secretsDir(tool))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("activate: read the secrets of %s: %w", tool, err)
+		}
+		for _, entry := range entries {
+			if name := entry.Name(); name != "environment" && name != "fingerprints.json" && !strings.HasPrefix(name, ".") {
+				installed = append(installed, name)
+			}
+		}
+		want := slices.Sorted(slices.Values(t.manifest.Tools[tool].Secrets))
+		if !slices.Equal(want, installed) {
+			return fmt.Errorf("%w: %s declares different secrets in the previous generation; apply the older stack file instead", ErrNoPrevious, tool)
+		}
+	}
+	return nil
 }
 
 // restoredTools lists the tools the previous generation declares whose secrets
@@ -573,16 +763,22 @@ func (a *Activator) waitHealthy(ctx context.Context, t target, tool string, spec
 		timeout = DefaultHealthTimeout
 	}
 	deadline := a.clock().Now().Add(timeout)
+	// A probe that hangs must not outlive the timeout and keep the lock.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	for {
 		err := a.Checker.Check(ctx, t.composeFile(), tool, spec)
-		if err == nil {
+		if err == nil && ctx.Err() == nil && a.clock().Now().Before(deadline) {
 			a.logf("tool %s is healthy", tool)
 			return nil
 		}
-		if ctx.Err() != nil {
+		if err == nil {
+			err = errors.New("health check returned after its timeout")
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
 			return err
 		}
-		if !a.clock().Now().Before(deadline) {
+		if ctx.Err() != nil || !a.clock().Now().Before(deadline) {
 			return fmt.Errorf("tool %s is not healthy after %s: %w", tool, timeout, err)
 		}
 		a.logf("tool %s is not healthy yet: %v", tool, err)
@@ -598,12 +794,14 @@ func (a *Activator) waitHealthy(ctx context.Context, t target, tool string, spec
 // deadline.
 func (a *Activator) waitConfirm(ctx context.Context, state State) error {
 	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// Confirm writes the file only before the deadline, so one that exists
+		// was in time even if this poll sees it late.
 		p, err := a.readPending()
 		if err == nil && p.ID == state.ID && p.Nonce == state.Nonce {
 			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
 		}
 		if !a.clock().Now().Before(state.Deadline) {
 			return fmt.Errorf("no confirmation for %s before the deadline at %s", state.ID, state.Deadline.UTC().Format(time.RFC3339))
@@ -657,6 +855,20 @@ func (a *Activator) load(id string) (target, error) {
 		}
 	}
 	return target{id: id, dir: dir, manifest: manifest}, nil
+}
+
+// checkFiles verifies the store holds every file a generation mounts. Only
+// starting a generation needs them; teardown and recovery do not.
+func (a *Activator) checkFiles(t target) error {
+	for _, tool := range schema.Keys(t.manifest.Tools) {
+		entry := t.manifest.Tools[tool]
+		for p := range entry.Files {
+			if _, err := os.Stat(filepath.Join(a.root(), "store", entry.Hash, "files", p)); err != nil {
+				return fmt.Errorf("activate: generation %s is missing files of %s; run olym apply again: %w", t.id, tool, err)
+			}
+		}
+	}
+	return nil
 }
 
 // safeName reports whether a secret name can name a file inside its tool's
@@ -885,7 +1097,13 @@ func (a *Activator) installSecrets(t target) (_ *secretsBackup, result error) {
 // backupSecrets copies one tool's current secret files aside. An empty copy
 // means the tool had no secrets before this activation.
 func (a *Activator) backupSecrets(tool string) error {
-	prev := a.previousSecretsDir(tool)
+	final := a.previousSecretsDir(tool)
+	// Built aside and renamed, so a crash never leaves a partial copy that
+	// recovery would restore from.
+	prev := final + ".tmp"
+	if err := os.RemoveAll(final); err != nil {
+		return fmt.Errorf("activate: clear the previous secrets of %s: %w", tool, err)
+	}
 	if err := os.RemoveAll(prev); err != nil {
 		return fmt.Errorf("activate: clear the previous secrets of %s: %w", tool, err)
 	}
@@ -895,7 +1113,7 @@ func (a *Activator) backupSecrets(tool string) error {
 	dir := a.secretsDir(tool)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return os.Rename(prev, final)
 	}
 	if err != nil {
 		return fmt.Errorf("activate: read the secrets of %s: %w", tool, err)
@@ -912,7 +1130,7 @@ func (a *Activator) backupSecrets(tool string) error {
 			return fmt.Errorf("activate: keep the secret %s/%s: %w", tool, entry.Name(), err)
 		}
 	}
-	return nil
+	return os.Rename(prev, final)
 }
 
 // restoreSecrets puts the values an activation replaced back in place before

@@ -68,6 +68,7 @@ New ADRs go at the end, take the next number and follow the [template](#template
 | [0060](#0060-allow-repeated-argv-entries) | Allow repeated argv entries | Accepted, amends the recipe and stack schemas |
 | [0061](#0061-resolve-platforms-for-digest-pinned-images-on-update) | Resolve platforms for digest-pinned images on update | Accepted, amends 0044 |
 | [0062](#0062-validate-cli-options-per-command) | Validate CLI options per command | Accepted |
+| [0063](#0063-harden-generation-and-activation-from-the-pre-v1-review) | Harden generation and activation from the pre-v1 review | Accepted, amends 0015, 0017 and 0030 |
 
 ## 0001. Record architecture decisions as ADRs in this repo
 
@@ -1907,6 +1908,38 @@ Previously ignored unrelated flags now fail locally. Scripts must pass options t
 - Keep accepting unrelated flags and only improve help: retains silent user mistakes.
 - Print raw parser errors: can disclose arbitrary supplied values.
 - Add a CLI framework: unnecessary dependency for the existing commands.
+
+## 0063. Harden generation and activation from the pre-v1 review
+
+- **Status:** Accepted, amends 0015, 0017 and 0030
+- **Date:** 2026-12-16
+
+### Context
+
+The pre-v1 review found that Compose interpolates `$` in values Olympus had already validated (a skill file name could bind any host file), that every tool shared one network (OpenCode serves without authentication), and that a killed or rebooted activator could leave new secrets and containers behind a `current` link naming the old generation.
+
+### Decision
+
+- Escape every `$` as `$$` once, when compose.yaml is written. Nothing in a generation relies on Compose interpolation.
+- Give each tool, and its init service, its own Compose network named after the tool.
+- Write an `activating` journal (with the base generation) to state.json before changing secrets or containers. Every later server command first reverts an unfinished transaction. No boot-time unit is installed, because A11 keeps Olympus out of `/etc`.
+- Refuse rollback when a tool's secret names differ between the two generations; the operator applies the older stack instead.
+- `destroy` without `--delete-data` removes `current`, so the next apply redeploys.
+- `stack.lock` records each tool's image `ref`; a recipe whose image ref no longer matches requires `olym update`.
+- Only a state with `journal: true` and a current number different from `base` counts as committed. An unfinished state from an older activator is always reverted. Recovery and teardown do not need the candidate's files; only starting a generation checks that its store files exist.
+- A store entry changed on the server is refused, not repaired: running containers mount it, and rewriting it outside the activator's lock would race them.
+- `destroy --delete-data` keeps the root's `lock` file, so a concurrent run cannot hold a lock on an unlinked inode.
+
+### Consequences
+
+Generation hashes changed for every stack (new network and init script), so the first apply after upgrading recreates every tool. Tools can no longer reach each other by service name. Recovery waits for the next olym command after a crash, so containers may run an unconfirmed generation until then. Lock files without `ref` still load, and the next update fills it in.
+
+### Alternatives considered
+
+- **Reject `$` in paths and values:** breaks legitimate values and still leaves every future field to remember the rule.
+- **Add authentication to OpenCode:** depends on upstream; isolation also protects other unauthenticated tools.
+- **A systemd unit that recovers on boot:** writes outside `/var/lib/olympus` (A11).
+- **Roll back across secret changes with retained old values:** keeps rotated secrets on disk.
 
 ## Template
 

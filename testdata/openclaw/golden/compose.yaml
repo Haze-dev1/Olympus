@@ -1,4 +1,6 @@
 name: olympus
+networks:
+  openclaw: {}
 services:
   openclaw:
     command:
@@ -15,6 +17,8 @@ services:
     image: ghcr.io/openclaw/openclaw:2026.11.1@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
     labels:
       org.olympus.tool: openclaw
+    networks:
+    - openclaw
     ports:
     - 127.0.0.1:18789:18789
     restart: unless-stopped
@@ -28,7 +32,7 @@ services:
       target: /home/node/.openclaw
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-34b90a1fbc04d5122de6db829e20730d2f9e3d077bf4a26525ea0640267de74a/files/home/node/.openclaw/skills/deploy-checklist/SKILL.md
+      source: /var/lib/olympus/store/sha256-e20df1b7de7bfb5a65ce33ee1927e9a4b962239ff084d09d6da71ce4471650e9/files/home/node/.openclaw/skills/deploy-checklist/SKILL.md
       target: /home/node/.openclaw/skills/deploy-checklist/SKILL.md
       type: bind
 volumes:
