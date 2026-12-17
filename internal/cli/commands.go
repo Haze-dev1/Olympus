@@ -212,35 +212,24 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		return fail(err)
 	}
 	if command == "status" {
-		current, _, e := plan.ReadCurrent(ctx, c.Conn, cfg.User == "root")
+		b, e := c.Status(ctx, activator)
 		if e != nil {
 			return fail(e)
 		}
-		if current.ID == "" {
-			if jsonOutput {
-				fmt.Fprintln(out, "[]")
-			} else {
-				fmt.Fprintln(out, "No tools deployed.")
-			}
-			return 0
-		}
-		if e = c.VerifyActivator(ctx, activator); e != nil {
-			return fail(e)
-		}
-		b, e := c.Status(ctx)
-		if e != nil {
-			return fail(e)
-		}
-		var rows []activate.ToolStatus
-		if json.Unmarshal(b, &rows) != nil {
+		result := activate.StatusResult{Tools: []activate.ToolStatus{}}
+		if b != nil && json.Unmarshal(b, &result) != nil {
 			return fail(errors.New("invalid server status"))
 		}
 		if jsonOutput {
-			if err := json.NewEncoder(out).Encode(rows); err != nil {
+			if err := json.NewEncoder(out).Encode(result); err != nil {
 				return fail(err)
 			}
+		} else if result.Interrupted != nil {
+			fmt.Fprintln(out, result.Interrupted.Message)
+		} else if len(result.Tools) == 0 {
+			fmt.Fprintln(out, "No tools deployed.")
 		} else {
-			for _, r := range rows {
+			for _, r := range result.Tools {
 				fmt.Fprintf(out, "%s\t%s\t%s\t%s\tgeneration %d\n", r.Name, r.State, r.Health, r.Image, r.Generation)
 			}
 		}

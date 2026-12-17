@@ -26,6 +26,19 @@ const labNginxImage = "nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f1
 // labOriginalCredential is a synthetic value that exercises shell quoting.
 const labOriginalCredential = "OLYM_SENTINEL_one_$literal\\end'quote\""
 
+func labArgs(command, file, recipes string) []string {
+	args := []string{command, "-f", file}
+	switch command {
+	case "check", "build", "plan", "apply":
+		args = append(args, "-recipes", recipes)
+	}
+	switch command {
+	case "plan", "apply", "status", "rollback", "gc", "destroy":
+		args = append(args, "-known-hosts", os.Getenv("OLYMPUS_LAB_KNOWN_HOSTS"), "-unsafe-dev-activator")
+	}
+	return args
+}
+
 // Reset the canonical VM before running. All credentials/cache are explicit lab
 // settings; no developer SSH files or real secrets are read.
 func TestLabM1(t *testing.T) {
@@ -171,8 +184,7 @@ func runLabM1(t *testing.T, afterFirstApply func(*testing.T, string, func(string
 		t.Fatal(err)
 	}
 	argsFor := func(command string, extra ...string) []string {
-		a := []string{command, "-f", file, "-recipes", recipes, "-known-hosts", os.Getenv("OLYMPUS_LAB_KNOWN_HOSTS"), "-unsafe-dev-activator"}
-		return append(a, extra...)
+		return append(labArgs(command, file, recipes), extra...)
 	}
 	run := func(command string, want int, extra ...string) string {
 		t.Helper()
@@ -238,11 +250,11 @@ func runLabM1(t *testing.T, afterFirstApply func(*testing.T, string, func(string
 	checkHookMarker()
 	t.Log("post-install marker present inside the first container")
 	firstIDs := ids()
-	var status []activate.ToolStatus
-	if err = json.Unmarshal([]byte(run("status", 0, "--json", "-activator", binary)), &status); err != nil || len(status) != 2 {
-		t.Fatalf("status: %v", err)
+	var status activate.StatusResult
+	if err = json.Unmarshal([]byte(run("status", 0, "--json", "-activator", binary)), &status); err != nil || status.Interrupted != nil || len(status.Tools) != 2 {
+		t.Fatalf("status: %+v, error %v; want two tools and no interruption", status, err)
 	}
-	for _, row := range status {
+	for _, row := range status.Tools {
 		if row.State != "running" || row.Health != "healthy" || row.Generation != 1 || !strings.Contains(row.Image, "@sha256:") {
 			t.Fatalf("status: %+v", row)
 		}
@@ -438,7 +450,70 @@ templates:
 		t.Fatal("CLI kill changed current")
 	}
 	t.Log("killed CLI after detached start; autonomous rollback verified")
+
+	// Repeat with a longer confirmation window and kill the detached activator too.
+	if err := os.WriteFile(file, []byte(strings.Replace(body, "confirm_timeout: 5s", "confirm_timeout: 60s", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.CommandContext(ctx, binary, argsFor("apply", "--yes", "-activator", binary)...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	const journal = "/var/lib/olympus/state.json"
+	deadline = time.Now().Add(45 * time.Second)
+	var orphan activate.State
+	for {
+		if json.Unmarshal(runRemote("cat", journal), &orphan) == nil && orphan.Status == activate.StatusActivating && orphan.Request != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second activation did not start")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	for {
+		if json.Unmarshal(runRemote("cat", journal), &orphan) == nil && orphan.Status == activate.StatusAwaiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second activation did not await confirmation")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	unit := "olympus-activate-" + orphan.Request + ".service"
+	runRemote("systemctl", "kill", "--kill-whom=main", "--signal=SIGKILL", unit)
+	for strings.TrimSpace(string(runRemote("systemctl", "show", "--property=ExecMainStatus", "--value", unit))) != "9" {
+		if time.Now().After(deadline) {
+			t.Fatal("detached activator did not exit from SIGKILL")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	journalBefore := runRemote("cat", journal)
+	statusText := run("status", 0, "-activator", binary)
+	if !strings.Contains(statusText, "Activation interrupted before confirmation (awaiting-confirm)") || !strings.Contains(statusText, "will revert") {
+		t.Fatalf("status did not explain the interruption: %s", statusText)
+	}
+	status = activate.StatusResult{}
+	statusJSON := run("status", 0, "--json", "-activator", binary)
+	if err := json.Unmarshal([]byte(statusJSON), &status); err != nil || status.Interrupted == nil || status.Interrupted.Phase != activate.StatusAwaiting || !strings.Contains(status.Interrupted.Message, "will revert") {
+		t.Fatalf("status JSON did not explain the interruption: %s", statusJSON)
+	}
+	if !bytes.Equal(runRemote("cat", journal), journalBefore) || string(runRemote("readlink", "-f", "/var/lib/olympus/current")) != before {
+		t.Fatal("status changed the interrupted journal or current")
+	}
 	run("gc", 0, "-keep", "2", "-activator", binary)
+	if json.Unmarshal(runRemote("cat", journal), &orphan) != nil || orphan.Status != activate.StatusRolledBack || string(runRemote("readlink", "-f", "/var/lib/olympus/current")) != before {
+		t.Fatal("gc did not recover the interrupted activation")
+	}
+	t.Log("killed detached activator: status reported interruption without writing; gc reverted it")
 	if b, _, e := c.Run(ctx, remote.Sudo([]string{"grep", "-R", "-l", "OLYM_SENTINEL_", "/var/lib/olympus/store", "/var/lib/olympus/log"}), nil); e == nil || len(b) > 0 {
 		t.Fatal("sentinel in store or activation logs")
 	}
@@ -457,8 +532,8 @@ templates:
 	runRemote("docker", "run", "-d", "--name", "olympus-lab-unrelated", labNginxImage)
 	runRemote("docker", "volume", "create", "olympus-lab-unrelated")
 	// Simulate a container declared only by a former generation.
-	orphan := fmt.Sprintf("services:\n  previous-only:\n    image: %s\n", labNginxImage)
-	if _, _, err := c.Run(ctx, remote.Sudo([]string{"docker", "compose", "-p", "olympus", "-f", "-", "up", "-d", "--no-build", "--pull", "never", "previous-only"}), strings.NewReader(orphan)); err != nil {
+	orphanCompose := fmt.Sprintf("services:\n  previous-only:\n    image: %s\n", labNginxImage)
+	if _, _, err := c.Run(ctx, remote.Sudo([]string{"docker", "compose", "-p", "olympus", "-f", "-", "up", "-d", "--no-build", "--pull", "never", "previous-only"}), strings.NewReader(orphanCompose)); err != nil {
 		t.Fatalf("start previous-only fixture: %v", err)
 	}
 	run("destroy", 0, "-activator", binary)

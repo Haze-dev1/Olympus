@@ -128,7 +128,9 @@ olym apply [plan.json] [-f stack.yaml] [-recipes recipes] [-known-hosts known_ho
 
 ## status
 
-Queries the target server over SSH to report the operational state, health status, container image, and active generation for all deployed Olympus tools.
+Queries the target server over SSH to report tool state, health, container image, and active generation. If an unconfirmed activation has passed its deadline or no process holds the activation lock, `status` reports the interruption instead of listing potentially misleading tool states. It does not change the server. The next server write that takes the lock (for example, `olym gc`) will revert the transaction if it is still unfinished.
+
+`--json` returns an object with a `tools` array (empty when no tools can be reported) and, when interrupted, an `interrupted_activation` object with `phase` and `message`.
 
 ### Usage
 

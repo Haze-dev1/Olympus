@@ -6,6 +6,18 @@
 
 `lab/lab.sh` starts a disposable QEMU VM from an official cloud image, with cloud-init, a lab-only SSH identity and a passwordless-sudo user. By default it boots Ubuntu 24.04 amd64 and forwards SSH to `127.0.0.1:2222`. Ubuntu 22.04 and Debian 12 are selectable alongside arm64. All state lives under `.lab/`.
 
+## Full-scope QA on development at `9e76f14` (2026-12-17)
+
+Ubuntu 24.04 amd64 QEMU/KVM, lab-only SSH and sentinel secrets. Full verdict: **fail**. `TestLabM1` and `TestLabRealStack` stopped before deployment: their command helpers pass server-only flags to `check` and `update`, respectively. Build, vet (including lab tags), unit/race, formatting, lint and `lab/lab_test.sh` passed.
+
+A direct two-tool cycle passed initial saved plan and apply, matching builds, no-op re-apply, selective change and image rollback, client-kill timeout rollback, guest-activator-kill recovery by `gc`, per-tool networking including init, literal `${HOME}` skill mounts, loopback publication, sampled secret non-disclosure, and both destroy modes. `status` did not report or recover the orphaned journal; `gc` subsequently recovered it. There is no standalone `init` command. All 11 recipes checked, rendered and resolved registry indexes. A three-tool Hermes/Codex/OpenCode deployment reached healthy with a shared local MCP fixture and sentinel values. OpenClaw reached healthy with a sentinel gateway value; OpenBot exceeded the test harness time budget, was cleaned up, and the remaining one-tool runtime checks were skipped. No provider or live chat calls were made. Public VPS, other guest platforms and release attestation were not verified. No ADR change: this is test evidence for existing behavior and limitations, not an architecture decision.
+
+## Targeted E2E fixes on `fix/e2e-findings` (2026-12-17)
+
+Both CLI lab helpers now pass only command-specific flags. On separately reset Ubuntu 24.04 amd64 guests, `TestLabM1` passed in 110.48 s and `TestLabRealStack` passed in 226.95 s. The first suite also killed the detached activator before its confirmation deadline, verified the interruption and recovery guidance in text and JSON, checked that the journal and `current` were unchanged, then verified `gc` reverted it. The real-stack suite used the public development catalog without credentials, checked all three tools with sentinel values, and verified teardown kept only the server lock. `lab/lab.sh down` passed; the guest PID file and forwarded SSH listener were gone.
+
+Status unit tests cover absent and terminal journals, an active lock before the deadline, an expired deadline, and an abandoned journal without a current generation. Build, vet with and without `lab`, unit and short race suites, formatting, lint (zero issues), doc links, tracker JSON and `git diff --check` passed. The initial tagged compile caught a test-local name collision, fixed before the live runs. ADR 0063 now distinguishes read-only reporting from write-side recovery and records the JSON shape; no new ADR or feature status change. The lab used isolated SSH and matching development activators with explicit opt-in. Release checksum enforcement, public VPS, provider inference and chat were not exercised.
+
 ## OLY-32 Ubuntu validation on Omarchy (2026-12-06)
 
 Tested the unchanged `development` source at `1fe3806` in a temporary source
