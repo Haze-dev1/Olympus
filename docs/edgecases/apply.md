@@ -84,7 +84,8 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | Activator binary on the server is a different version | Upload the matching build before activating; never run a mismatched activator |
 | Activator binary fails its checksum | Refuse to run it; re-upload |
 | Another `apply`, `rollback` or `gc` is running | Fail with who holds the lock and since when |
-| Someone edited a tool's config file on the server | `plan` reports drift (store file no longer matches its hash); `apply` writes a fresh store entry |
+| Someone edited a tool's config file in the server store | `plan` reports drift; `apply` refuses to overwrite the store entry because running containers may mount it. It asks the operator to restore or remove the entry before retrying ([ADR 0063](../ADR.md#0063-harden-generation-and-activation-from-the-pre-v1-review)) |
+| The detached activator dies before confirmation, or an unconfirmed journal is past its deadline | `status` and `status --json` report the interruption even with no current generation. They do not recover it; the next server write that takes the lock reverts it if still unfinished |
 | First `apply` on a server (no generations yet) | A failure leaves no current generation; containers that started are removed, even when restoring the previous secret files also fails (then the project is taken down and the run reports exit 5) |
 | Tool needs an interactive login (Claude Code, Codex) | Recipe takes a token secret; if none is given, `plan` warns that the tool will start logged out |
 | Telegram token valid but `allow` is empty | Fail; an open bot lets anyone run the agent |
