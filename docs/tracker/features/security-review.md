@@ -1,7 +1,7 @@
 # Security review
 
 - **Status:** In progress — 2026-12-16 pre-v1 review fixed on branch `fix/release-review-findings` (uncommitted); live lab verification pending
-- **Updated:** 2026-12-16
+- **Updated:** 2026-12-22
 
 OLY-33 records the pre-release source review in [the report](../../security/review-2026-11-06.md). No product fixes were made. ADR reviewed; no decision is introduced by a findings-only review. `govulncheck ./...` found no reachable vulnerabilities and one non-reachable module advisory. Build and vet passed; gofmt was clean; the full suite failed on the three known macOS cases `TestUploadGeneration`, `TestUploadActivatorVersionAndPublication`, and `TestToolEntryReuseAndVerification`. No QEMU lab, live release or server testing was performed. Relative Markdown links and anchors in `docs/` resolved, and tracker JSON parsed successfully.
 
@@ -101,3 +101,9 @@ Accepted tradeoff: the waiter accepts a confirmation file before checking expiry
 Pi and OMP both blocked on the same three Medium defects in the round-2 follow-ups, now fixed: recovery of an unreadable first candidate closed the journal without stopping it (now tears down by project label and stays pending if that fails); a revert whose base lacks files reported "rolled back" and kept `current` (now reports rollback failed and clears `current`); rollback could later restore stale secret backups from a confirmed apply (now discards them before journaling). Tests, vet, lab-tag vet and race (activate, cli) pass.
 
 Follow-up: both flagged two crash windows in that fix, now closed: rollback refuses to journal unless stale backups are removed, and a revert whose base cannot start takes the project down and clears `current` before writing its one terminal state.
+
+## Hermes container-log exposure documented (2026-12-22)
+
+Issue #90: a full-scope QEMU/KVM QA pass of `origin/development` (`9e76f14`) on Ubuntu 24.04 found that upstream `nousresearch/hermes-agent:v0.22.7` logs a rejected `TELEGRAM_BOT_TOKEN` verbatim in container stderr (`ERROR hermes_plugins.platforms__telegram.adapter` and `ERROR gateway.run`), which Docker's default JSON log driver persists on disk. Olympus itself leaked no secrets across CLI output, `stack.lock`, saved plans, rendered generations, `/var/lib/olympus/{store,log,state.json}`, or `0600` secret files. Documented the verified upstream behavior and operator guidance (restrict host/Docker log access; redact before shipping or sharing container logs) in `recipes/hermes/README.md` and `docs/security/data-flow.md`.
+
+ADR review: no ADR added; this documents observed upstream container logging without changing Olympus architecture, file formats, or durable behavior. Validation: `python3 scripts/check-links.py` and `docs/tracker/progress.json` JSON validation pass; no Go code changed. Limits: live authenticated Telegram/Discord message delivery and other upstream runtimes' logging remain unverified.
