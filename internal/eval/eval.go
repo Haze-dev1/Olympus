@@ -485,7 +485,11 @@ func Build(in Inputs) (*generation.Generation, error) {
 		}
 		prune := ""
 		if support := r.Supports.Skills; support != nil && support.Mode == "copy" {
-			prune, err = pruneSkills(support.Dir)
+			volRoot, ok := r.VolumeRoot(support.Dir)
+			if !ok {
+				return nil, fmt.Errorf("%s: skill directory is outside tool volume", name)
+			}
+			prune, err = pruneSkills(volRoot, support.Dir)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
@@ -631,9 +635,16 @@ func Build(in Inputs) (*generation.Generation, error) {
 				}
 				staging := fmt.Sprintf("/olympus-init/%d", i)
 				init.Volumes = append(init.Volumes, Mount{Type: "bind", Source: source, Target: staging, ReadOnly: true})
-				fmt.Fprintf(&script, "check_path '%s'\n", dst)
+				volRoot, ok := r.VolumeRoot(dst)
+				if !ok || !recipe.ShellSafe(volRoot) {
+					return nil, fmt.Errorf("%s: writable path volume root is unsafe", name)
+				}
+				if !recipe.ShellSafe(dst) {
+					return nil, fmt.Errorf("%s: writable path is not shell-safe", name)
+				}
+				fmt.Fprintf(&script, "check_path '%s' '%s'\n", volRoot, dst)
 				if prune != "" && dst == path.Join(r.Supports.Skills.Dir, skillLedger) {
-					fmt.Fprintf(&script, "check_path '%s.next'\nmkdir -p '%s' && cp '%s' '%s.next' && mv -f '%s.next' '%s'%s\n", dst, path.Dir(dst), staging, dst, dst, dst, copyFailure)
+					fmt.Fprintf(&script, "check_path '%s' '%s.next'\nmkdir -p '%s' && cp '%s' '%s.next' && mv -f '%s.next' '%s'%s\n", volRoot, dst, path.Dir(dst), staging, dst, dst, dst, copyFailure)
 				} else {
 					fmt.Fprintf(&script, "mkdir -p '%s' && cp '%s' '%s'%s\n", path.Dir(dst), staging, dst, copyFailure)
 				}

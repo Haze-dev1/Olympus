@@ -43,7 +43,7 @@ services:
     entrypoint:
     - /bin/sh
     - -c
-    - "set -eu\ncheck_path() {\n current=''\n rest=\"$$1\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || continue\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\ncheck_path '/root/.omp/agent/mcp.json'\nmkdir -p '/root/.omp/agent' && cp '/olympus-init/0' '/root/.omp/agent/mcp.json' || exit 1\ncheck_path '/root/.omp/agent/config.yml'\nmkdir -p '/root/.omp/agent' && cp '/olympus-init/1' '/root/.omp/agent/config.yml' || exit 1\n"
+    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\ncheck_path '/root' '/root/.omp/agent/mcp.json'\nmkdir -p '/root/.omp/agent' && cp '/olympus-init/0' '/root/.omp/agent/mcp.json' || exit 1\ncheck_path '/root' '/root/.omp/agent/config.yml'\nmkdir -p '/root/.omp/agent' && cp '/olympus-init/1' '/root/.omp/agent/config.yml' || exit 1\n"
     image: olympus/oh-my-pi:sha256-cd85b63ddc15
     labels:
       org.olympus.role: init

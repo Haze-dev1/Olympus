@@ -58,8 +58,8 @@
     "core-plan-apply": {
       "status": "done",
       "file": "features/core-plan-apply.md",
-      "updated": "2026-11-22",
-      "summary": "M1 full CLI cycle verified on reset Ubuntu lab (TestLabM1 166.839 s on 2026-11-22, including verified semantic diff, file-path fallback and failed init rollback). OLY-30 closed selective recreation; OLY-54 adds config-key diffs in plan (YAML/TOML/JSON), hardened by OLY-65 with an escaped display and bounded config reads through the verified activator."
+      "updated": "2026-12-24",
+      "summary": "M1 full CLI cycle verified on reset Ubuntu lab (TestLabM1 166.839 s on 2026-11-22, including verified semantic diff, file-path fallback and failed init rollback). OLY-30 closed selective recreation; OLY-54 adds config-key diffs in plan (YAML/TOML/JSON), hardened by OLY-65 with an escaped display and bounded config reads through the verified activator. Issue #86 resolved symlinked OS ancestors in Generation.Write and scoped init check_path to the declared tool volume root (offline unit, race, lint, and simulated symlinked TMPDIR verified)."
     },
     "lock-file": {
       "status": "done",

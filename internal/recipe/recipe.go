@@ -307,17 +307,24 @@ func hasDotDot(p string) bool {
 }
 func inside(p, root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
 
-// Confined reports whether an absolute path resolves inside one of the recipe's volumes.
-func (r *Recipe) Confined(p string) bool {
+// VolumeRoot returns the declared volume root containing p, if p is strictly inside one.
+func (r *Recipe) VolumeRoot(p string) (string, bool) {
 	if !CleanAbsolute(p) {
-		return false
+		return "", false
 	}
-	for _, root := range r.Volumes {
+	for _, name := range schema.Keys(r.Volumes) {
+		root := r.Volumes[name]
 		if CleanAbsolute(root) && root != "/" && p != root && inside(p, root) {
-			return true
+			return root, true
 		}
 	}
-	return false
+	return "", false
+}
+
+// Confined reports whether an absolute path resolves inside one of the recipe's volumes.
+func (r *Recipe) Confined(p string) bool {
+	_, ok := r.VolumeRoot(p)
+	return ok
 }
 
 // ReadFile rejects symlinks, including symlink ancestors, then uses os.Root to
