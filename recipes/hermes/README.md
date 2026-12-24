@@ -48,11 +48,11 @@ Sources checked 2026-10-19 and recorded in `docs/Sources/recipe-research.md`; im
 
 ## UNVERIFIED
 
-- Gateway operation with real chat channels (Telegram, Discord), including platform
-  authentication, remains unverified. The lab intentionally configures no channel
-  and no real bot token was available. The token/allow-list chain was re-read from
-  source at tag `v0.22.7` on 2026-11-22 (see Checked facts), but no message was
-  delivered to a live platform.
+- Gateway operation with valid chat channels (Telegram, Discord), including
+  authenticated platform delivery, remains unverified. The token/allow-list
+  chain was re-read from source at tag `v0.22.7` on 2026-11-22 (see Checked
+  facts), and the 2026-12-22 lab check exercised Telegram startup only with an
+  invalid sentinel token; no message was delivered to a live platform.
 
 ## Lab observations, 2026-10-20
 
@@ -70,3 +70,24 @@ for this default profile. An image-created `/opt/data/.env` exists but contained
 no sentinel. Profile-scoped secrets and live provider/chat authentication are
 not exercised. With no channel the test proves container and CLI readiness;
 it does not claim that a bot or a model session ran.
+
+## Lab observations, 2026-12-22
+
+In an Ubuntu 24.04 QEMU/KVM QA pass on `nousresearch/hermes-agent:v0.22.7`
+with a Telegram channel whose `TELEGRAM_BOT_TOKEN` is rejected by Telegram
+(invalid or revoked), upstream `hermes_plugins.platforms__telegram.adapter`
+and `gateway.run` print the literal `TELEGRAM_BOT_TOKEN` value verbatim to
+container stdout/stderr (`docker compose logs hermes`):
+
+```text
+ERROR hermes_plugins.platforms__telegram.adapter: [Telegram] Failed to connect to Telegram: The token `<REDACTED>` was rejected by the server.
+ERROR gateway.run: ... telegram: Telegram bot token rejected: The token `<REDACTED>` was rejected by the server.
+```
+
+Olympus itself leaked zero secrets (no matches across CLI stdout/stderr,
+`stack.lock`, saved plans, rendered generations, `/var/lib/olympus/store`,
+`/var/lib/olympus/log`, and `/var/lib/olympus/state.json`), and per-tool
+secret files remained mode `0600`. Because Docker's default JSON log driver
+persists container stderr on disk, treat Hermes container logs as
+secret-bearing: restrict host and Docker log access, and redact logs before
+shipping or sharing them.

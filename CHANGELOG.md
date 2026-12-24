@@ -2,6 +2,8 @@
 
 ## Development
 
+- Documented upstream `nousresearch/hermes-agent:v0.22.7` container-log exposure for rejected `TELEGRAM_BOT_TOKEN` values in `recipes/hermes/README.md` and `docs/security/data-flow.md` (issue #90): upstream Hermes logs a rejected token verbatim to container stderr, persisted by Docker's default JSON log driver, while Olympus itself leaks no secrets across CLI output, locks, generations, store, activator logs, or `0600` secret files. Documentation only; no ADR.
+
 - Fixed the bundled CLI lab suites to pass command-specific flags. Read-only `status` now reports an interrupted activation, including on first deploy, and explains that the next server write that takes the lock will revert it. `status --json` now returns a `tools` array inside an object with optional `interrupted_activation` details. Corrected the store-drift edge case to say `apply` refuses to overwrite the entry (ADR 0063).
 
 - Recorded disposable Ubuntu QA at `9e76f14`: direct lifecycle, network isolation, literal-dollar skill mounts and crash recovery via `gc` passed. The bundled CLI lab tests fail early on stale flags, and `status` does not expose an orphaned activation journal. See [test-lab evidence](docs/tracker/features/test-lab.md#full-scope-qa-on-development-at-9e76f14-2026-12-17). Documentation only.
