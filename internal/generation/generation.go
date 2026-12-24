@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/Haze-dev1/Olympus/internal/encode"
@@ -91,19 +92,11 @@ func (g *Generation) Write(dir string) (result error) {
 	if err != nil || filepath.Dir(abs) == abs {
 		return fmt.Errorf("invalid build directory")
 	}
-	for ancestor := abs; ; ancestor = filepath.Dir(ancestor) {
-		info, e := os.Lstat(ancestor)
-		if e == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
-			return fmt.Errorf("unsafe build directory ancestor %s is a symlink or not a directory; pass the physical path with -o", ancestor)
-		}
-		if e != nil && !os.IsNotExist(e) {
-			return fmt.Errorf("cannot inspect build directory")
-		}
-		if filepath.Dir(ancestor) == ancestor {
-			break
-		}
-	}
 	parentPath, name := filepath.Dir(abs), filepath.Base(abs)
+	parentPath, err = resolveParent(parentPath)
+	if err != nil {
+		return err
+	}
 	if err = os.MkdirAll(parentPath, 0700); err != nil {
 		return fmt.Errorf("cannot create build parent")
 	}
@@ -116,6 +109,9 @@ func (g *Generation) Write(dir string) (result error) {
 	exists := err == nil
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("cannot inspect build directory")
+	}
+	if exists && (old.Mode()&os.ModeSymlink != 0 || !old.IsDir()) {
+		return fmt.Errorf("unsafe build directory %s is a symlink or not a directory", dir)
 	}
 	if exists && !ownedDirectory(parent, name) {
 		return fmt.Errorf("build directory has no valid Olympus manifest; refusing to replace it")
@@ -160,6 +156,42 @@ func (g *Generation) Write(dir string) (result error) {
 		return fmt.Errorf("cannot atomically publish build directory: %w", err)
 	}
 	return nil
+}
+
+// resolveParent resolves symlinks on the deepest existing ancestor of parentPath
+// so OS-owned symlinked ancestors (such as macOS /tmp -> /private/tmp or
+// /var -> /private/var) work cleanly with os.OpenRoot while still failing closed
+// on broken symlinks or non-directory ancestors.
+func resolveParent(parentPath string) (string, error) {
+	var missing []string
+	cur := parentPath
+	for {
+		_, err := os.Lstat(cur)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("cannot inspect build parent")
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			return "", fmt.Errorf("cannot inspect build parent")
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = next
+	}
+	resolved, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve build parent: %w", err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("build parent is not a directory")
+	}
+	for _, part := range slices.Backward(missing) {
+		resolved = filepath.Join(resolved, part)
+	}
+	return resolved, nil
 }
 func (g *Generation) writeFiles(root *os.Root) error {
 	for _, p := range schema.Keys(g.Files) {

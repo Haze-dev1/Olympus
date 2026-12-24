@@ -2,21 +2,30 @@ package eval
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Haze-dev1/Olympus/internal/recipe"
 )
 
 const skillLedger = ".olympus-managed-files"
 
-// checkPathScript refuses a destination that is, or passes through, a symlink.
-// Tool volumes are writable by the tool, so every managed copy checks first.
+// checkPathScript refuses a destination outside the tool volume or one that is,
+// or passes through, a symlink inside the volume root. OS-owned ancestors above
+// the volume mount point (for example /var/run -> /run or macOS /var -> /private/var)
+// are not inspected.
 const checkPathScript = `check_path() {
- current=''
- rest="$1"
+ base="$1"
+ target="$2"
+ case "$base" in /*) ;; *) exit 1;; esac
+ case "$base" in */) exit 1;; esac
+ case "$target" in "$base"/*) ;; *) exit 1;; esac
+ case "$target" in */) exit 1;; esac
+ rest=${target#"$base"/}
+ current="$base"
  while [ -n "$rest" ]; do
   part=${rest%%/*}
   if [ "$part" = "$rest" ]; then rest=''; else rest=${rest#*/}; fi
-  [ -n "$part" ] || continue
+  [ -n "$part" ] || exit 1
   case "$part" in .|..) exit 1;; esac
   current="$current/$part"
   [ ! -L "$current" ] || exit 1
@@ -26,23 +35,31 @@ const checkPathScript = `check_path() {
 
 // pruneSkills removes only files recorded by a previous init. It deliberately
 // leaves directories and unrecorded files alone, including agent-created skills.
-func pruneSkills(dir string) (string, error) {
+func pruneSkills(volRoot, dir string) (string, error) {
+	if !recipe.ShellSafe(volRoot) {
+		return "", fmt.Errorf("skill volume root is not shell-safe")
+	}
 	if !recipe.ShellSafe(dir) {
 		return "", fmt.Errorf("skill directory is not shell-safe")
 	}
+	if !strings.HasPrefix(dir, volRoot+"/") {
+		return "", fmt.Errorf("skill directory is outside tool volume")
+	}
 	// The volume is writable by the tool. Validate the old ledger and every
-	// ancestor before deleting anything; a symlink must never redirect pruning.
-	return fmt.Sprintf(`root='%s'
+	// ancestor inside the tool volume before deleting anything; a symlink must
+	// never redirect pruning.
+	return fmt.Sprintf(`vol='%s'
+root='%s'
 ledger="$root/%s"
-check_path "$ledger"
+check_path "$vol" "$ledger"
 if [ -f "$ledger" ]; then
  while IFS= read -r rel || [ -n "$rel" ]; do
   case "$rel" in ''|/*|*[!A-Za-z0-9._@+/-]*|'%s') exit 1;; esac
-  check_path "$root/$rel"
+  check_path "$vol" "$root/$rel"
  done < "$ledger"
  while IFS= read -r rel || [ -n "$rel" ]; do
   rm -f -- "$root/$rel"
  done < "$ledger"
 fi
-`, dir, skillLedger, skillLedger), nil
+`, volRoot, dir, skillLedger, skillLedger), nil
 }

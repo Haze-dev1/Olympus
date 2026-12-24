@@ -170,11 +170,161 @@ func TestInitStopsOnFirstCopyFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staging, "1"), []byte("enabled: true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	script := strings.NewReplacer("/root/.omp/agent", root, "/olympus-init", staging, "$$", "$").Replace(compose.Services[name+"-init"].Entrypoint[2])
+	script := strings.NewReplacer("/root", root, "/olympus-init", staging, "$$", "$").Replace(compose.Services[name+"-init"].Entrypoint[2])
 	if out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", script).CombinedOutput(); err == nil {
 		t.Fatalf("expected init to fail with first staging file missing, got %s", out)
 	}
-	if _, err := os.Stat(filepath.Join(root, "config.yml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".omp", "agent")); err != nil {
+		t.Fatalf("expected check_path to pass and mkdir to create target directory before cp failure: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".omp", "agent", "config.yml")); !os.IsNotExist(err) {
 		t.Fatalf("expected second copy to be skipped, got %v", err)
+	}
+}
+
+func TestCheckPath(t *testing.T) {
+	tmp := t.TempDir()
+	realRoot := filepath.Join(tmp, "private-var", "run")
+	outside := filepath.Join(tmp, "outside")
+	if err := os.MkdirAll(filepath.Join(realRoot, "tool", "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realRoot, "tool", "sub", "config.yaml"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symAncestor := filepath.Join(tmp, "var-run")
+	if err := os.Symlink(realRoot, symAncestor); err != nil {
+		t.Fatal(err)
+	}
+	vol := filepath.Join(symAncestor, "tool")
+	if err := os.Symlink(outside, filepath.Join(realRoot, "tool", "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(realRoot, "tool", "sub", "linkfile")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(tmp, "missing"), filepath.Join(realRoot, "tool", "sub", "dangling")); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		base    string
+		target  string
+		wantErr bool
+	}{
+		{"valid file under symlinked ancestor", vol, vol + "/sub/config.yaml", false},
+		{"valid new file under symlinked ancestor", vol, vol + "/newdir/config.yaml", false},
+		{"symlink directory inside volume", vol, vol + "/linkdir/secret", true},
+		{"symlink file inside volume", vol, vol + "/sub/linkfile", true},
+		{"dangling symlink inside volume", vol, vol + "/sub/dangling", true},
+		{"target equals volume root", vol, vol, true},
+		{"target has trailing slash", vol, vol + "/sub/", true},
+		{"empty path component", vol, vol + "/sub//config.yaml", true},
+		{"dotdot traversal", vol, vol + "/sub/../outside", true},
+		{"dot component", vol, vol + "/./config.yaml", true},
+		{"sibling prefix outside volume", vol, vol + "2/config.yaml", true},
+		{"path outside volume", vol, outside + "/secret", true},
+		{"root as base", "/", "/etc/passwd", true},
+		{"trailing slash on base", vol + "/", vol + "/sub/config.yaml", true},
+		{"relative base", "relative", "relative/config.yaml", true},
+	}
+
+	script := "set -eu\n" + checkPathScript + "check_path \"$1\" \"$2\"\n"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script, "sh", tc.base, tc.target)
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("check_path(%q, %q) err = %v (wantErr %v), out = %s", tc.base, tc.target, err, tc.wantErr, out)
+			}
+		})
+	}
+}
+
+func TestCopiedSkillsPrunedUnderSymlinkedAncestor(t *testing.T) {
+	in := realInputs(t)
+	tmp := t.TempDir()
+	realBase := filepath.Join(tmp, "private-var")
+	realVol := filepath.Join(realBase, "vol")
+	if err := os.MkdirAll(realVol, 0700); err != nil {
+		t.Fatal(err)
+	}
+	symBase := filepath.Join(tmp, "var")
+	if err := os.Symlink(realBase, symBase); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(symBase, "vol")
+	skillRoot := filepath.Join(root, "skills")
+
+	g, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c Compose
+	doc, err := encode.Unmarshal("yaml", g.Files["compose.yaml"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	init := c.Services["hermes-init"]
+	runInit := func() ([]byte, error) {
+		t.Helper()
+		script := strings.ReplaceAll(init.Entrypoint[2], "$$", "$")
+		script = strings.ReplaceAll(script, "/opt/data/skills", skillRoot)
+		for _, m := range init.Volumes {
+			if m.Type != "bind" {
+				continue
+			}
+			rel := strings.TrimPrefix(m.Source, "/var/lib/olympus/")
+			source := filepath.Join(root, strings.TrimPrefix(m.Target, "/"))
+			if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, g.Files[rel], 0600); err != nil {
+				t.Fatal(err)
+			}
+			script = strings.ReplaceAll(script, m.Target, source)
+		}
+		script = strings.ReplaceAll(script, "/opt/data/", root+"/")
+		script = strings.ReplaceAll(script, "'/opt/data'", "'"+root+"'")
+		return exec.CommandContext(t.Context(), "/bin/sh", "-c", script).CombinedOutput()
+	}
+
+	if out, err := runInit(); err != nil {
+		t.Fatalf("init under symlinked ancestor failed: %v %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(realVol, "skills", "deploy-checklist", "SKILL.md")); err != nil {
+		t.Fatalf("expected skill file under symlinked ancestor: %v", err)
+	}
+
+	// Replacing the skills directory inside the volume with a symlink must still be rejected.
+	outside := filepath.Join(tmp, "outside")
+	if err := os.Mkdir(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(realVol, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(realVol, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runInit(); err == nil {
+		t.Fatalf("expected symlinked skills directory inside volume to fail, got %s", out)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("init wrote into symlinked target outside volume: %v %v", entries, err)
 	}
 }

@@ -45,20 +45,229 @@ func TestWriteConfinement(t *testing.T) {
 	if e := os.Symlink(outside, link); e != nil {
 		t.Fatal(e)
 	}
-	g := &Generation{Files: map[string][]byte{"safe": []byte("data")}}
+	g := testGeneration(t, "data")
 	if e := g.Write(link); e == nil {
 		t.Fatal("accepted output symlink")
 	}
-	if e := g.Write(filepath.Join(link, "nested")); e == nil {
-		t.Fatal("accepted symlink ancestor")
-	}
-	if _, e := os.Stat(filepath.Join(outside, "safe")); !os.IsNotExist(e) {
+	if _, e := os.Stat(filepath.Join(outside, "value")); !os.IsNotExist(e) {
 		t.Fatal("wrote outside output")
 	}
 	g.Files = map[string][]byte{"../escape": []byte("data")}
 	if e := g.Write(filepath.Join(parent, "build")); e == nil {
 		t.Fatal("accepted output traversal")
 	}
+}
+
+func TestWriteSymlinkedAncestorsAndTargets(t *testing.T) {
+	t.Run("succeeds under symlinked ancestor and replaces owned build", func(t *testing.T) {
+		base := t.TempDir()
+		realParent := filepath.Join(base, "private-tmp")
+		if err := os.Mkdir(realParent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		symParent := filepath.Join(base, "tmp")
+		if err := os.Symlink(realParent, symParent); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(symParent, "olym-test")
+		if err := testGeneration(t, "first").Write(out); err != nil {
+			t.Fatalf("first Write under symlinked ancestor failed: %v", err)
+		}
+		b, err := os.ReadFile(filepath.Join(realParent, "olym-test", "value"))
+		if err != nil || string(b) != "first" {
+			t.Fatalf("got (%q, %v), want (%q, nil)", string(b), err, "first")
+		}
+		if err := testGeneration(t, "second").Write(out); err != nil {
+			t.Fatalf("replacement Write under symlinked ancestor failed: %v", err)
+		}
+		b, err = os.ReadFile(filepath.Join(realParent, "olym-test", "value"))
+		if err != nil || string(b) != "second" {
+			t.Fatalf("got (%q, %v), want (%q, nil)", string(b), err, "second")
+		}
+	})
+
+	t.Run("succeeds creating nested parents under symlinked ancestor", func(t *testing.T) {
+		base := t.TempDir()
+		realParent := filepath.Join(base, "private-var")
+		if err := os.Mkdir(realParent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		symParent := filepath.Join(base, "var")
+		if err := os.Symlink(realParent, symParent); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(symParent, "a", "b", "build")
+		if err := testGeneration(t, "nested").Write(out); err != nil {
+			t.Fatalf("nested Write under symlinked ancestor failed: %v", err)
+		}
+		b, err := os.ReadFile(filepath.Join(realParent, "a", "b", "build", "value"))
+		if err != nil || string(b) != "nested" {
+			t.Fatalf("got (%q, %v), want (%q, nil)", string(b), err, "nested")
+		}
+	})
+
+	t.Run("refuses invalid targets and parents", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			setup func(t *testing.T, base string) (target, sentinel string)
+		}{
+			{
+				name: "symlink target to empty directory",
+				setup: func(t *testing.T, base string) (string, string) {
+					outside := filepath.Join(base, "outside")
+					if err := os.Mkdir(outside, 0700); err != nil {
+						t.Fatal(err)
+					}
+					link := filepath.Join(base, "link")
+					if err := os.Symlink(outside, link); err != nil {
+						t.Fatal(err)
+					}
+					return link, ""
+				},
+			},
+			{
+				name: "symlink target to owned build directory",
+				setup: func(t *testing.T, base string) (string, string) {
+					owned := filepath.Join(base, "owned")
+					if err := testGeneration(t, "keep").Write(owned); err != nil {
+						t.Fatal(err)
+					}
+					link := filepath.Join(base, "link")
+					if err := os.Symlink(owned, link); err != nil {
+						t.Fatal(err)
+					}
+					return link, filepath.Join(owned, "value")
+				},
+			},
+			{
+				name: "symlink target under symlinked parent",
+				setup: func(t *testing.T, base string) (string, string) {
+					realParent := filepath.Join(base, "real")
+					outside := filepath.Join(base, "outside")
+					if err := os.Mkdir(realParent, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(outside, 0700); err != nil {
+						t.Fatal(err)
+					}
+					symParent := filepath.Join(base, "sym")
+					if err := os.Symlink(realParent, symParent); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(outside, filepath.Join(realParent, "target")); err != nil {
+						t.Fatal(err)
+					}
+					return filepath.Join(symParent, "target"), ""
+				},
+			},
+			{
+				name: "dangling symlink target",
+				setup: func(t *testing.T, base string) (string, string) {
+					link := filepath.Join(base, "dangling")
+					if err := os.Symlink(filepath.Join(base, "missing"), link); err != nil {
+						t.Fatal(err)
+					}
+					return link, ""
+				},
+			},
+			{
+				name: "dangling symlink ancestor",
+				setup: func(t *testing.T, base string) (string, string) {
+					link := filepath.Join(base, "dangling")
+					if err := os.Symlink(filepath.Join(base, "missing"), link); err != nil {
+						t.Fatal(err)
+					}
+					return filepath.Join(link, "nested", "build"), ""
+				},
+			},
+			{
+				name: "regular file target",
+				setup: func(t *testing.T, base string) (string, string) {
+					f := filepath.Join(base, "file")
+					if err := os.WriteFile(f, []byte("keep"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return f, f
+				},
+			},
+			{
+				name: "regular file parent",
+				setup: func(t *testing.T, base string) (string, string) {
+					f := filepath.Join(base, "file")
+					if err := os.WriteFile(f, []byte("keep"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return filepath.Join(f, "build"), f
+				},
+			},
+			{
+				name: "regular file ancestor with missing intermediate",
+				setup: func(t *testing.T, base string) (string, string) {
+					f := filepath.Join(base, "file")
+					if err := os.WriteFile(f, []byte("keep"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return filepath.Join(f, "sub", "build"), f
+				},
+			},
+			{
+				name: "symlink to regular file parent",
+				setup: func(t *testing.T, base string) (string, string) {
+					f := filepath.Join(base, "file")
+					if err := os.WriteFile(f, []byte("keep"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					link := filepath.Join(base, "link")
+					if err := os.Symlink(f, link); err != nil {
+						t.Fatal(err)
+					}
+					return filepath.Join(link, "build"), f
+				},
+			},
+			{
+				name: "symlinked manifest inside target under symlinked parent",
+				setup: func(t *testing.T, base string) (string, string) {
+					realParent := filepath.Join(base, "real")
+					target := filepath.Join(realParent, "build")
+					if err := os.MkdirAll(target, 0700); err != nil {
+						t.Fatal(err)
+					}
+					symParent := filepath.Join(base, "sym")
+					if err := os.Symlink(realParent, symParent); err != nil {
+						t.Fatal(err)
+					}
+					gen := testGeneration(t, "other")
+					outsideManifest := filepath.Join(base, "manifest.json")
+					if err := os.WriteFile(outsideManifest, gen.Files["manifest.json"], 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(outsideManifest, filepath.Join(target, "manifest.json")); err != nil {
+						t.Fatal(err)
+					}
+					keep := filepath.Join(target, "keep")
+					if err := os.WriteFile(keep, []byte("keep"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return filepath.Join(symParent, "build"), keep
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				base := t.TempDir()
+				target, sentinel := tc.setup(t, base)
+				if err := testGeneration(t, "new").Write(target); err == nil {
+					t.Fatalf("Write(%q) succeeded, want error", target)
+				}
+				if sentinel != "" {
+					b, err := os.ReadFile(sentinel)
+					if err != nil || string(b) != "keep" {
+						t.Fatalf("sentinel %s changed: got (%q, %v), want (%q, nil)", sentinel, string(b), err, "keep")
+					}
+				}
+			})
+		}
+	})
 }
 
 func testGeneration(t *testing.T, value string) *Generation {
