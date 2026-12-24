@@ -150,6 +150,14 @@ type State struct {
 	Journal bool `json:"journal,omitempty"`
 }
 
+func (s State) unfinished() bool {
+	return s.Status == StatusActivating || s.Status == StatusAwaiting
+}
+
+func (s State) committed(current bool, n int) bool {
+	return current && s.Journal && n != s.Base
+}
+
 // pending is the confirmation file Confirm writes and Activate waits for.
 type pending struct {
 	Version int    `json:"version"`
@@ -230,7 +238,7 @@ func (a *Activator) recoverInterrupted(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if state.Status != StatusActivating && state.Status != StatusAwaiting {
+	if !state.unfinished() {
 		return nil
 	}
 	cur, n, ok, err := a.current()
@@ -241,7 +249,7 @@ func (a *Activator) recoverInterrupted(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if ok && state.Journal && n != state.Base {
+	if state.committed(ok, n) {
 		a.discardSecrets(bk)
 		a.finish(cur.id, StatusConfirmed)
 		return nil

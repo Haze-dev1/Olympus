@@ -1,6 +1,7 @@
 package activate
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,6 +53,23 @@ func (a *Activator) lock(command string) (*lock, error) {
 		return nil, err
 	}
 	return &lock{file: f, info: a.lockInfoPath()}, nil
+}
+
+// activationLockHeld probes the kernel lock without creating files or changing lock.json.
+func (a *Activator) activationLockHeld() (bool, error) {
+	f, err := os.Open(filepath.Join(a.root(), "lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
 }
 
 // Close releases the flock and removes the holder description.

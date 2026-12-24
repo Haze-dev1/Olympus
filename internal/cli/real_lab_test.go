@@ -22,7 +22,7 @@ import (
 	"github.com/Haze-dev1/Olympus/internal/stack"
 )
 
-// TestLabRealStack uses the private development catalog to resolve real image
+// TestLabRealStack uses the development catalog to resolve real image
 // pins, then the worktree recipes so unmerged recipe fixes can be exercised.
 // Run on a reset canonical VM with 6144 MiB RAM and lab.sh env.
 func TestLabRealStack(t *testing.T) {
@@ -136,11 +136,7 @@ agents:
 	}
 	run := func(command string, extra ...string) string {
 		t.Helper()
-		args := []string{command, "-f", file, "-known-hosts", os.Getenv("OLYMPUS_LAB_KNOWN_HOSTS"), "-unsafe-dev-activator"}
-		if command != "update" {
-			args = append(args, "-recipes", recipes)
-		}
-		args = append(args, extra...)
+		args := append(labArgs(command, file, recipes), extra...)
 		cmd := exec.CommandContext(ctx, binary, args...)
 		cmd.Stdin = strings.NewReader("y\n")
 		// Keep stderr apart so warnings cannot corrupt --json output on stdout.
@@ -185,11 +181,11 @@ agents:
 	}
 	verify := func() {
 		t.Helper()
-		var status []activate.ToolStatus
-		if e := json.Unmarshal([]byte(run("status", "--json", "-activator", binary)), &status); e != nil || len(status) != 3 {
-			t.Fatalf("status: %v", e)
+		var status activate.StatusResult
+		if e := json.Unmarshal([]byte(run("status", "--json", "-activator", binary)), &status); e != nil || status.Interrupted != nil || len(status.Tools) != 3 {
+			t.Fatalf("status: %+v, error %v; want three tools and no interruption", status, e)
 		}
-		for _, r := range status {
+		for _, r := range status.Tools {
 			if r.State != "running" || r.Health != "healthy" {
 				t.Fatalf("unhealthy: %+v", r)
 			}
@@ -293,8 +289,8 @@ assert "OLYM_SENTINEL_" not in Path("/opt/data/.env").read_text()
 	if b := remoteRun("docker", "volume", "ls", "--filter", "label=com.docker.compose.project=olympus", "-q"); len(bytes.TrimSpace(b)) != 0 {
 		t.Fatal("destroy left volumes")
 	}
-	if _, _, e := c.Run(ctx, remote.Sudo([]string{"test", "-e", "/var/lib/olympus"}), nil); e == nil {
-		t.Fatal("destroy left server data")
+	if out := remoteRun("find", "/var/lib/olympus", "-mindepth", "1", "-not", "-name", "lock"); len(out) != 0 {
+		t.Fatal("destroy left server data besides the lock")
 	}
 	t.Log("real stack lifecycle passed; model inference and chat were not attempted")
 }

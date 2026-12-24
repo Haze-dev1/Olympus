@@ -1922,7 +1922,7 @@ The pre-v1 review found that Compose interpolates `$` in values Olympus had alre
 
 - Escape every `$` as `$$` once, when compose.yaml is written. Nothing in a generation relies on Compose interpolation.
 - Give each tool, and its init service, its own Compose network named after the tool.
-- Write an `activating` journal (with the base generation) to state.json before changing secrets or containers. Every later server command first reverts an unfinished transaction. No boot-time unit is installed, because A11 keeps Olympus out of `/etc`.
+- Write an `activating` journal (with the base generation) to state.json before changing secrets or containers. The next server write that takes the activation lock first recovers an unfinished transaction. Read-only `status` reports an unconfirmed transaction if its deadline has passed or no writer holds the lock; it does not recover it. No boot-time unit is installed, because A11 keeps Olympus out of `/etc`.
 - Refuse rollback when a tool's secret names differ between the two generations; the operator applies the older stack instead.
 - `destroy` without `--delete-data` removes `current`, so the next apply redeploys.
 - `stack.lock` records each tool's image `ref`; a recipe whose image ref no longer matches requires `olym update`.
@@ -1930,9 +1930,11 @@ The pre-v1 review found that Compose interpolates `$` in values Olympus had alre
 - A store entry changed on the server is refused, not repaired: running containers mount it, and rewriting it outside the activator's lock would race them.
 - `destroy --delete-data` keeps the root's `lock` file, so a concurrent run cannot hold a lock on an unlinked inode.
 
+The 2026-12-17 status clarification keeps recovery in the existing write path. JSON status uses an object with a `tools` array and optional `interrupted_activation` metadata, rather than a bare array that cannot report a journal when no tools are deployed.
+
 ### Consequences
 
-Generation hashes changed for every stack (new network and init script), so the first apply after upgrading recreates every tool. Tools can no longer reach each other by service name. Recovery waits for the next olym command after a crash, so containers may run an unconfirmed generation until then. Lock files without `ref` still load, and the next update fills it in.
+Generation hashes changed for every stack (new network and init script), so the first apply after upgrading recreates every tool. Tools can no longer reach each other by service name. After a crash, recovery waits for the next server write that takes the lock, so containers may run an unconfirmed generation until then. Lock files without `ref` still load, and the next update fills it in.
 
 ### Alternatives considered
 
