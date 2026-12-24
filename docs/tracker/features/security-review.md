@@ -1,5 +1,13 @@
 # Security review
 
+## Issue #81 fixed (2026-12-24)
+
+Removed `ReadEnv`'s process-environment fallback, restoring the `.env`-only contract shared by `check`, `plan`, and `apply`. Its parser already rejected null bytes, carriage returns, and line feeds; added regression coverage for those values and for a process-only variable, and updated the data-flow note to name all three rejected bytes. `internal/cli/secrets.go` uses `stack.ReadEnv`, so the shared check covers its secret-loading path as well. No sibling secret-loading path bypasses this parser.
+
+ADR review: no ADR needed; this restores the documented source-of-truth behavior and introduces no architecture, file-format, or durable behavior decision.
+
+Verification: focused `go test ./internal/stack/... ./internal/cli/...`, build, `go vet ./...`, `go test ./...`, `go test -race -short ./...`, `gofmt -l .` (empty), `golangci-lint run ./...` (0 issues), `python3 scripts/check-links.py` (72 files), and `python3 -m json.tool docs/tracker/progress.json` all passed. QEMU lab tests were skipped as requested; they are scheduled for the parent coordinator after merge.
+
 - **Status:** In progress — 2026-12-16 pre-v1 review fixed on branch `fix/release-review-findings` (uncommitted); live lab verification pending
 - **Updated:** 2026-12-22
 
