@@ -21,6 +21,7 @@ func TestStatusInterruptedActivation(t *testing.T) {
 		{name: "live confirmation window", phase: StatusAwaiting, locked: true, deadline: time.Minute},
 		{name: "expired confirmation window", phase: StatusAwaiting, locked: true, deadline: -time.Second, interrupted: true},
 		{name: "abandoned activation", phase: StatusActivating, interrupted: true},
+		{name: "rollback failed", phase: StatusRollbackFailed, interrupted: true},
 		{name: "abandoned confirmation window", phase: StatusAwaiting, deadline: time.Minute, interrupted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,6 +48,10 @@ func TestStatusInterruptedActivation(t *testing.T) {
 			}
 			if result.Interrupted != nil && (result.Interrupted.Phase != tc.phase || !strings.Contains(result.Interrupted.Message, "will revert")) {
 				t.Errorf("interruption got %+v, want phase %q and recovery guidance", result.Interrupted, tc.phase)
+			}
+			wantRecovery := tc.phase == StatusActivating || tc.phase == StatusAwaiting || tc.phase == StatusRollbackFailed
+			if result.RecoveryRequired != wantRecovery {
+				t.Errorf("recovery_required = %t, want %t", result.RecoveryRequired, wantRecovery)
 			}
 			if tc.phase != "" && f.mustState(t) != state {
 				t.Error("status changed the journal")

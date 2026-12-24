@@ -69,6 +69,7 @@ New ADRs go at the end, take the next number and follow the [template](#template
 | [0061](#0061-resolve-platforms-for-digest-pinned-images-on-update) | Resolve platforms for digest-pinned images on update | Accepted, amends 0044 |
 | [0062](#0062-validate-cli-options-per-command) | Validate CLI options per command | Accepted |
 | [0063](#0063-harden-generation-and-activation-from-the-pre-v1-review) | Harden generation and activation from the pre-v1 review | Accepted, amends 0015, 0017 and 0030 |
+| [0064](#0064-expose-pending-activation-recovery-to-status-and-apply) | Expose pending activation recovery to status and apply | Accepted |
 
 ## 0001. Record architecture decisions as ADRs in this repo
 
@@ -1942,6 +1943,30 @@ Generation hashes changed for every stack (new network and init script), so the 
 - **Add authentication to OpenCode:** depends on upstream; isolation also protects other unauthenticated tools.
 - **A systemd unit that recovers on boot:** writes outside `/var/lib/olympus` (A11).
 - **Roll back across secret changes with retained old values:** keeps rotated secrets on disk.
+
+## 0064. Expose pending activation recovery to status and apply
+
+- **Status:** Accepted
+- **Date:** 2026-12-24
+
+### Context
+
+An apply whose desired generation matched `current` could return `No changes.` without reaching the activator, leaving an interrupted journal unrecovered. Status already reports abandoned activations, but the CLI also needs to distinguish an active journal from a clean server when deciding whether the no-op shortcut is safe.
+
+### Decision
+
+Include `recovery_required` in the status JSON whenever an uncommitted activation or rollback journal exists. `apply` checks this field before returning `No changes.` and proceeds through the normal activation path when recovery is required.
+
+### Consequences
+
+- The status JSON object gains an optional boolean field; existing `tools` and `interrupted_activation` fields retain their meaning.
+- A no-op apply performs one extra verified status request. A live activation still owns the lock, so the subsequent activation attempt reports the existing lock error.
+- Recovery remains in the lock-taking server write path.
+
+### Alternatives considered
+
+- **Report every live journal as interrupted:** misstates an activation that still has a live owner.
+- **Skip the no-op shortcut unconditionally:** needlessly uploads and reactivates clean, unchanged stacks.
 
 ## Template
 

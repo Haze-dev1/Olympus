@@ -151,7 +151,7 @@ type State struct {
 }
 
 func (s State) unfinished() bool {
-	return s.Status == StatusActivating || s.Status == StatusAwaiting
+	return s.Status == StatusActivating || s.Status == StatusAwaiting || s.Status == StatusRollbackFailed
 }
 
 func (s State) committed(current bool, n int) bool {
@@ -272,11 +272,20 @@ func (a *Activator) recoverInterrupted(ctx context.Context) error {
 			if err := a.restoreSecrets(bk); err != nil {
 				return err
 			}
+			if err := a.removeCurrent(); err != nil {
+				return err
+			}
+			if err := a.removeGenerationsAfter(state.Base); err != nil {
+				return err
+			}
 			a.finish(state.ID, StatusRollbackFailed)
 			return nil
 		}
 		// The candidate is damaged; the base generation is what comes back.
 		failed = cur
+	}
+	if err := a.removeGenerationsAfter(state.Base); err != nil {
+		return err
 	}
 	err = a.revertOrDown(ctx, failed, errors.New("interrupted"), bk)
 	if _, ok := errors.AsType[*RolledBackError](err); ok {
@@ -608,8 +617,10 @@ func (a *Activator) revertDown(ctx context.Context, failed target, cause error) 
 	a.logf("no previous generation: taking the %s project down", Project)
 	if err := a.Runner.Down(ctx, failed.composeFile()); err != nil {
 		a.logf("taking the project down failed: %v", err)
-		a.finish(failed.id, StatusRollbackFailed)
 		return &RollbackFailedError{Activation: cause, Rollback: fmt.Errorf("taking the project down: %w", err)}
+	}
+	if err := a.removeCurrent(); err != nil {
+		return &RollbackFailedError{Activation: cause, Rollback: err}
 	}
 	a.finish(failed.id, StatusRolledBack)
 	return &RolledBackError{Cause: cause}
@@ -628,11 +639,20 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 		// leave half a server up, but report that the rollback did not finish.
 		a.logf("generation %s failed: %v; restoring the previous secrets failed: %v", failed.id, cause, restoreErr)
 		rollback := restoreErr
+		downOK := false
 		if err := a.Runner.Down(ctx, failed.composeFile()); err != nil {
 			a.logf("taking the project down failed: %v", err)
 			rollback = errors.Join(restoreErr, fmt.Errorf("taking the project down: %w", err))
+		} else {
+			downOK = true
 		}
-		a.finish(failed.id, StatusRollbackFailed)
+		if downOK {
+			if err := a.removeCurrent(); err != nil {
+				rollback = errors.Join(rollback, err)
+			} else {
+				a.finish(failed.id, StatusRollbackFailed)
+			}
+		}
 		return &RollbackFailedError{Activation: cause, Rollback: rollback}
 	}
 	prev, _, ok, err := a.current()
@@ -650,9 +670,11 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 		rollback := err
 		if e := a.Runner.Down(ctx, failed.composeFile()); e != nil {
 			rollback = errors.Join(rollback, fmt.Errorf("taking the project down: %w", e))
-		} else if e := os.Remove(a.currentLink()); e != nil && !errors.Is(e, os.ErrNotExist) {
-			rollback = errors.Join(rollback, fmt.Errorf("removing current: %w", e))
 		} else {
+			if e := a.removeCurrent(); e != nil {
+				rollback = errors.Join(rollback, e)
+				return &RollbackFailedError{Activation: cause, Rollback: rollback}
+			}
 			// Only a finished cleanup closes the transaction; otherwise the next
 			// command retries it.
 			a.finish(failed.id, StatusRollbackFailed)
@@ -665,8 +687,15 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 	// own secret files are back.
 	if err := a.startWithSecrets(ctx, prev, restoredTools(bk, prev)); err != nil {
 		a.logf("re-activating %s failed: %v", prev.id, err)
-		a.finish(failed.id, StatusRollbackFailed)
-		return &RollbackFailedError{Activation: cause, Rollback: err}
+		rollback := err
+		if downErr := a.Runner.Down(ctx, failed.composeFile()); downErr != nil {
+			rollback = errors.Join(rollback, fmt.Errorf("taking the project down: %w", downErr))
+		} else if removeErr := a.removeCurrent(); removeErr != nil {
+			rollback = errors.Join(rollback, removeErr)
+		} else {
+			a.finish(failed.id, StatusRollbackFailed)
+		}
+		return &RollbackFailedError{Activation: cause, Rollback: rollback}
 	}
 	a.finish(failed.id, StatusRolledBack)
 	return &RolledBackError{Cause: cause}
@@ -972,9 +1001,35 @@ func (a *Activator) publish(id string) (int, error) {
 		return 0, fmt.Errorf("activate: link generations/%d: %w", n, err)
 	}
 	if err := a.pointCurrent(n); err != nil {
+		if removeErr := os.Remove(filepath.Join(a.generationsDir(), strconv.Itoa(n))); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return 0, errors.Join(err, fmt.Errorf("activate: remove unconfirmed generation %d: %w", n, removeErr))
+		}
 		return 0, err
 	}
 	return n, nil
+}
+
+func (a *Activator) removeCurrent() error {
+	if err := os.Remove(a.currentLink()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("activate: remove current: %w", err)
+	}
+	return nil
+}
+
+func (a *Activator) removeGenerationsAfter(base int) error {
+	numbers, err := a.generations()
+	if err != nil {
+		return err
+	}
+	for _, n := range numbers {
+		if n <= base {
+			continue
+		}
+		if err := os.Remove(filepath.Join(a.generationsDir(), strconv.Itoa(n))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("activate: remove unconfirmed generation %d: %w", n, err)
+		}
+	}
+	return nil
 }
 
 // pointCurrent atomically points the current link at generations/<n>.
