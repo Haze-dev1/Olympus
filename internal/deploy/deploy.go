@@ -492,7 +492,7 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 	}
 	for {
 		// systemd is authoritative for completion, including failures before state.json.
-		out, err = c.run(ctx, []string{"systemctl", "show", unit, "--property=ActiveState", "--property=SubState", "--property=ExecMainStatus", "--property=ExecMainCode"}, nil)
+		out, err = c.run(ctx, []string{"systemctl", "show", unit, "--property=LoadState", "--property=ActiveState", "--property=SubState", "--property=ExecMainStatus", "--property=ExecMainCode"}, nil)
 		if err != nil {
 			return 1, err
 		}
@@ -502,6 +502,22 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 			if ok {
 				props[k] = v
 			}
+		}
+		vanished := props["LoadState"] == "not-found" || props["ActiveState"] == "inactive" && props["SubState"] == "dead"
+		if vanished {
+			stateBytes, e := c.run(ctx, []string{"cat", root + "/state.json"}, nil)
+			var state activate.State
+			if e == nil && json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && state.Request == suffix {
+				switch state.Status {
+				case activate.StatusConfirmed:
+					return 0, nil
+				case activate.StatusRolledBack:
+					return 3, errors.New("deploy: activation failed; server rolled back")
+				case activate.StatusRollbackFailed:
+					return 5, errors.New("deploy: activation failed and the server could not roll back; it may be down")
+				}
+			}
+			return 1, errors.New("deploy: detached activation unit vanished before it finished")
 		}
 		if props["SubState"] == "exited" || props["ActiveState"] == "failed" || props["ActiveState"] == "inactive" && props["ExecMainCode"] != "0" {
 			// Keep the result until it has been read, then release the transient unit.
@@ -526,22 +542,19 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 		if !confirmed {
 			stateBytes, e := c.run(ctx, []string{"cat", root + "/state.json"}, nil)
 			var state activate.State
-			if e == nil && json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && (id == "" || state.ID == id) && state.Request == suffix && state.Status == activate.StatusAwaiting && state.Nonce != "" && state.Nonce != previous.Nonce {
-				confirmed = true // Attempt once; failure leaves the server to roll back.
+			if e == nil && json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && (id == "" || state.ID == id) && state.Request == suffix && state.Status == activate.StatusAwaiting && state.Nonce != "" && state.Nonce != previous.Nonce && time.Now().Before(state.Deadline) {
 				fresh, e := c.Reconnect()
-				if e != nil {
-					continue
+				if e == nil {
+					args := []string{c.binary, "confirm", state.ID, state.Nonce}
+					if c.sudo {
+						args = remote.Sudo(args)
+					}
+					_, _, e = fresh.Run(ctx, args, nil)
+					_ = fresh.Close()
+					if e == nil {
+						confirmed = true
+					}
 				}
-				args := []string{c.binary, "confirm", state.ID, state.Nonce}
-				if c.sudo {
-					args = remote.Sudo(args)
-				}
-				_, _, e = fresh.Run(ctx, args, nil)
-				fresh.Close()
-				if e != nil {
-					continue
-				}
-				confirmed = true
 			}
 		}
 		select {
