@@ -19,7 +19,7 @@ Different agent harnesses and coding tools use completely different configuratio
 - **Codex (`recipes/codex`):**
   - Config file: `/root/.codex/config.toml` (TOML format, key `mcp_servers`).
   - Stdio MCP: Writes `command = "..."`, `args = [...]`, `env_vars = ["VAR"]`.
-  - Remote HTTP MCP: Writes `url = "..."`. If a single `Authorization: Bearer ${VAR}` header is passed, Codex translates it to `bearer_token_env_var = "VAR"`. Codex only supports Streamable HTTP; `transport: sse` is rejected.
+  - Remote HTTP MCP: Writes `url = "..."`. An `Authorization: Bearer ${VAR}` header translates to `bearer_token_env_var = "VAR"` (and can coexist with static `http_headers` or bare-reference `env_http_headers`). Codex only supports Streamable HTTP; `transport: sse` is rejected.
 - **Claude Code (`recipes/claude-code`):**
   - Config file: `/root/.mcp.json` (JSON format, key `mcpServers`).
   - Stdio MCP: Writes `command`, `args`, and `env` with `${VAR}` references.
@@ -27,7 +27,7 @@ Different agent harnesses and coding tools use completely different configuratio
 - **OpenCode (`recipes/opencode`):**
   - Config file: `/root/.config/opencode/opencode.json` (JSON format, key `mcp`).
   - Stdio MCP: Writes `type: "local"`, `command: [...]`, and `environment: { KEY: "{env:VAR}" }`.
-  - Remote HTTP MCP: Writes `type: "remote"`, `url`, and `headers: { KEY: "{env:VAR}" }`. OpenCode automatically negotiates Streamable HTTP and SSE.
+  - Remote HTTP MCP: Writes `type: "remote"`, `url`, and `headers` with `{env:VAR}` references (preserving prefixes such as `Bearer {env:VAR}`). OpenCode automatically negotiates Streamable HTTP and SSE.
 - **Gemini CLI (`recipes/gemini-cli`):**
   - Config file: `/root/.gemini/settings.json` (JSON format, key `mcpServers`).
   - Remote HTTP MCP: Uses `httpUrl` for Streamable HTTP and `url` for SSE.

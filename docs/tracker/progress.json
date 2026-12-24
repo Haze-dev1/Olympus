@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-22",
+  "updated": "2026-12-24",
   "phase": "implementation",
   "milestones": [
     {
@@ -99,8 +99,8 @@
     "shared-mcps-skills": {
       "status": "done",
       "file": "features/shared-mcps-skills.md",
-      "updated": "2026-11-19",
-      "summary": "Real three-tool lab lifecycle passed: native MCP references, skills, healthy containers, no-op/selective IDs, rollback and delete-data teardown."
+      "updated": "2026-12-24",
+      "summary": "Real three-tool lab lifecycle passed: native MCP references, skills, healthy containers, no-op/selective IDs, rollback and delete-data teardown. Issue #85 fixed OpenCode Bearer/composite {env:VAR} translation and Codex bearer_token_env_var, env_http_headers, env_vars renaming, and fail-closed composite reference handling (offline unit and Build verified)."
     },
     "channels": {
       "status": "in_progress",

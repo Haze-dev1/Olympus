@@ -748,21 +748,45 @@ func translateMCP(obj map[string]any, style string, supportsSSE bool) (map[strin
 			headers, _ := obj["headers"].(map[string]any)
 			static := map[string]any{}
 			envHeaders := map[string]any{}
+			bearerVar := ""
 			for _, k := range schema.Keys(headers) {
-				if name, ok := soleReference(headers[k]); ok {
-					envHeaders[k] = name
-				} else if s, ok := headers[k].(string); ok {
-					static[k] = s
-				} else {
+				s, ok := headers[k].(string)
+				if !ok {
 					return nil, fmt.Errorf("MCP header %s is not a string", k)
 				}
+				if name, ok := bearerReference(s); ok && strings.EqualFold(k, "Authorization") {
+					if bearerVar != "" {
+						return nil, fmt.Errorf("duplicate Authorization header %s", k)
+					}
+					bearerVar = name
+					continue
+				}
+				if name, ok := bareReference(s); ok {
+					envHeaders[k] = name
+					continue
+				}
+				if len(schema.Variables(s)) > 0 || strings.Contains(s, "${") {
+					return nil, fmt.Errorf("header %s uses an unsupported variable expression (Codex supports only bare ${VAR} or Authorization: Bearer ${VAR})", k)
+				}
+				static[k] = s
+			}
+			if bearerVar != "" {
+				for _, k := range schema.Keys(static) {
+					if strings.EqualFold(k, "Authorization") {
+						return nil, fmt.Errorf("conflicting Authorization header %s", k)
+					}
+				}
+				for _, k := range schema.Keys(envHeaders) {
+					if strings.EqualFold(k, "Authorization") {
+						return nil, fmt.Errorf("conflicting Authorization header %s", k)
+					}
+				}
+				out["bearer_token_env_var"] = bearerVar
 			}
 			if len(static) > 0 {
 				out["http_headers"] = static
 			}
-			if name, ok := envHeaders["Authorization"]; ok && len(envHeaders) == 1 && len(static) == 0 {
-				out["bearer_token_env_var"] = name
-			} else if len(envHeaders) > 0 {
+			if len(envHeaders) > 0 {
 				out["env_http_headers"] = envHeaders
 			}
 			return out, nil
@@ -775,16 +799,24 @@ func translateMCP(obj map[string]any, style string, supportsSSE bool) (map[strin
 			out["args"] = args
 		}
 		literal := map[string]any{}
-		names := []any{}
+		var names []any
 		env, _ := obj["env"].(map[string]any)
 		for _, k := range schema.Keys(env) {
-			if name, ok := soleReference(env[k]); ok {
-				names = append(names, name)
-			} else if s, ok := env[k].(string); ok {
-				literal[k] = s
-			} else {
+			s, ok := env[k].(string)
+			if !ok {
 				return nil, fmt.Errorf("MCP environment value %s is not a string", k)
 			}
+			if name, ok := bareReference(s); ok {
+				if name != k {
+					return nil, fmt.Errorf("environment %s cannot forward ${%s} under a different name (Codex env_vars only forwards matching variable names)", k, name)
+				}
+				names = append(names, name)
+				continue
+			}
+			if len(schema.Variables(s)) > 0 || strings.Contains(s, "${") {
+				return nil, fmt.Errorf("environment %s uses an unsupported variable expression (Codex supports only bare ${VAR} matching the key name)", k)
+			}
+			literal[k] = s
 		}
 		if len(names) > 0 {
 			out["env_vars"] = names
@@ -801,13 +833,15 @@ func translateMCP(obj map[string]any, style string, supportsSSE bool) (map[strin
 			if len(headers) > 0 {
 				h := map[string]any{}
 				for _, k := range schema.Keys(headers) {
-					if name, ok := soleReference(headers[k]); ok {
-						h[k] = "{env:" + name + "}"
-					} else if s, ok := headers[k].(string); ok {
-						h[k] = s
-					} else {
+					s, ok := headers[k].(string)
+					if !ok {
 						return nil, fmt.Errorf("MCP header %s is not a string", k)
 					}
+					v, err := opencodeValue(s)
+					if err != nil {
+						return nil, fmt.Errorf("header %s %w", k, err)
+					}
+					h[k] = v
 				}
 				out["headers"] = h
 			}
@@ -825,13 +859,15 @@ func translateMCP(obj map[string]any, style string, supportsSSE bool) (map[strin
 		if len(env) > 0 {
 			e := map[string]any{}
 			for _, k := range schema.Keys(env) {
-				if name, ok := soleReference(env[k]); ok {
-					e[k] = "{env:" + name + "}"
-				} else if s, ok := env[k].(string); ok {
-					e[k] = s
-				} else {
+				s, ok := env[k].(string)
+				if !ok {
 					return nil, fmt.Errorf("MCP environment value %s is not a string", k)
 				}
+				v, err := opencodeValue(s)
+				if err != nil {
+					return nil, fmt.Errorf("environment %s %w", k, err)
+				}
+				e[k] = v
 			}
 			out["environment"] = e
 		}
@@ -848,20 +884,40 @@ func mcpTransport(obj map[string]any) string {
 	return "http"
 }
 
-// soleReference accepts exactly ${VAR} or "Bearer ${VAR}" and returns VAR.
-func soleReference(v any) (string, bool) {
-	s, ok := v.(string)
-	if !ok {
-		return "", false
-	}
+// bareReference returns VAR when s is exactly "${VAR}".
+func bareReference(s string) (string, bool) {
 	vars := schema.Variables(s)
-	if len(vars) != 1 {
-		return "", false
-	}
-	if s != "${"+vars[0]+"}" && s != "Bearer ${"+vars[0]+"}" {
+	if len(vars) != 1 || s != "${"+vars[0]+"}" {
 		return "", false
 	}
 	return vars[0], true
+}
+
+// bearerReference returns VAR when s is exactly "Bearer ${VAR}".
+func bearerReference(s string) (string, bool) {
+	rest, ok := strings.CutPrefix(s, "Bearer ")
+	if !ok {
+		return "", false
+	}
+	return bareReference(rest)
+}
+
+// opencodeValue rewrites ${VAR} references to OpenCode's {env:VAR} syntax.
+// OpenCode substitutes {env:VAR} anywhere in opencode.json before parsing, so
+// prefixes and multiple references are preserved; any unexpanded "${" fails closed.
+func opencodeValue(s string) (string, error) {
+	vars := schema.Variables(s)
+	if len(vars) > 0 {
+		replacements := make([]string, 0, len(vars)*2)
+		for _, name := range vars {
+			replacements = append(replacements, "${"+name+"}", "{env:"+name+"}")
+		}
+		s = strings.NewReplacer(replacements...).Replace(s)
+	}
+	if strings.Contains(s, "${") {
+		return "", fmt.Errorf("contains an unsupported variable expression")
+	}
+	return s, nil
 }
 
 // builtImage names a locally built image by its Dockerfile bytes and base
