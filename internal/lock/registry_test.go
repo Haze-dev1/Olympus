@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -174,6 +175,9 @@ func TestSplitRegistry(t *testing.T) {
 		{"alpine", "registry-1.docker.io", "library/alpine"},
 		{"nousresearch/hermes-agent", "registry-1.docker.io", "nousresearch/hermes-agent"},
 		{"docker.io/library/alpine", "registry-1.docker.io", "library/alpine"},
+		{"docker.io/node", "registry-1.docker.io", "library/node"},
+		{"index.docker.io/node", "registry-1.docker.io", "library/node"},
+		{"docker.io/acme/node", "registry-1.docker.io", "acme/node"},
 		{"ghcr.io/acme/tool", "ghcr.io", "acme/tool"},
 		{"localhost:5000/tool", "localhost:5000", "tool"},
 	}
@@ -182,5 +186,83 @@ func TestSplitRegistry(t *testing.T) {
 		if registry != tc.registry || repo != tc.repo {
 			t.Errorf("%q: got %s/%s, want %s/%s", tc.name, registry, repo, tc.registry, tc.repo)
 		}
+	}
+}
+
+func TestDockerHubShortNameWithTag(t *testing.T) {
+	name, tag, err := splitTag("docker.io/node:22-bookworm-slim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, repo := splitRegistry(name)
+	if registry != "registry-1.docker.io" || repo != "library/node" || tag != "22-bookworm-slim" {
+		t.Fatalf("got %s/%s:%s, want registry-1.docker.io/library/node:22-bookworm-slim", registry, repo, tag)
+	}
+}
+
+func TestParseChallengeQuotedCommasAndEscapes(t *testing.T) {
+	tests := []struct {
+		name, challenge, scope, realm string
+	}{
+		{"scope comma", `realm="https://auth.example/token",service="registry",scope="repository:foo:pull,push"`, "repository:foo:pull,push", "https://auth.example/token"},
+		{"escaped quote", `realm="https://auth.example/\"token",scope="repository:foo:pull,push"`, "repository:foo:pull,push", `https://auth.example/"token`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params := parseChallenge(tt.challenge)
+			if params["scope"] != tt.scope || params["realm"] != tt.realm {
+				t.Fatalf("got realm %q and scope %q, want %q and %q", params["realm"], params["scope"], tt.realm, tt.scope)
+			}
+		})
+	}
+}
+
+func TestResolverBlocksPrivateTokenRealmByResolvedAddress(t *testing.T) {
+	r := Resolver{}
+	_, err := r.token(context.Background(), `Bearer realm="https://localhost:1/token"`, "203.0.113.1", "acme/tool")
+	if err == nil || !strings.Contains(err.Error(), "non-public address is blocked") {
+		t.Fatalf("got error %v, want private resolved address rejection", err)
+	}
+}
+
+func TestClientRedirectGuard(t *testing.T) {
+	client, err := (Resolver{}).client(context.Background(), "203.0.113.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	via := []*http.Request{{URL: &url.URL{Scheme: "https", Host: "registry.example"}}}
+	private := &http.Request{URL: &url.URL{Scheme: "https", Host: "127.0.0.1"}, Header: make(http.Header)}
+	if err := client.CheckRedirect(private, via); err == nil {
+		t.Fatal("private redirect was allowed")
+	}
+	public := &http.Request{URL: &url.URL{Scheme: "https", Host: "auth.example"}, Header: http.Header{"Authorization": []string{"Bearer secret"}}}
+	if err := client.CheckRedirect(public, via); err != nil {
+		t.Fatal(err)
+	}
+	if public.Header.Get("Authorization") != "" {
+		t.Fatal("authorization header survived a cross-host redirect")
+	}
+}
+
+func TestUnsafeRegistryIP(t *testing.T) {
+	tests := []struct {
+		name string
+		ip   net.IP
+		want bool
+	}{
+		{"loopback", net.ParseIP("127.0.0.1"), true},
+		{"private", net.ParseIP("10.0.0.1"), true},
+		{"link local", net.ParseIP("169.254.1.1"), true},
+		{"unspecified", net.ParseIP("0.0.0.0"), true},
+		{"multicast", net.ParseIP("224.0.0.1"), true},
+		{"carrier grade NAT", net.ParseIP("100.64.0.1"), true},
+		{"public", net.ParseIP("1.1.1.1"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := unsafeRegistryIP(tt.ip); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

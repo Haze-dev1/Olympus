@@ -1,5 +1,9 @@
 # Security review
 
+## Issue #82 fixed (2026-12-24)
+
+- **Issue #82 fixed (2026-12-24):** registry manifest and token requests now enforce resolved-IP checks in `net.Dialer.Control`, rejecting loopback, private, link-local, unspecified, multicast and CGNAT addresses except the registry's own resolved addresses. HTTPS auth realms reject literal local targets; redirects require HTTPS, reject literal local targets, are checked again at the resolved socket address, and lose `Authorization` when the authority changes. Explicit `Scheme: "http"` remains the local test mode. Docker Hub short names are prefixed with `library/`, and `WWW-Authenticate` parsing now preserves commas and escaped quotes inside quoted values. Sibling scan found no other HTTP clients or redirect policies in `internal/lock`; manifest and token requests both use the shared guarded client. **ADR reviewed; no new decision needed** because this fixes the existing registry resolution behavior without changing its architecture or format. Focused tests cover each blocked address class, private DNS resolution, redirect blocking/header stripping, short-name tags and quoted challenge values. Build, vet, full tests, race-short tests, gofmt, lint (0 issues), docs links and tracker JSON all passed. No QEMU lab run per task instructions.
+
 ## Issue #81 fixed (2026-12-24)
 
 Removed `ReadEnv`'s process-environment fallback, restoring the `.env`-only contract shared by `check`, `plan`, and `apply`. Its parser already rejected null bytes, carriage returns, and line feeds; added regression coverage for those values and for a process-only variable, and updated the data-flow note to name all three rejected bytes. `internal/cli/secrets.go` uses `stack.ReadEnv`, so the shared check covers its secret-loading path as well. No sibling secret-loading path bypasses this parser.
@@ -9,7 +13,7 @@ ADR review: no ADR needed; this restores the documented source-of-truth behavior
 Verification: focused `go test ./internal/stack/... ./internal/cli/...`, build, `go vet ./...`, `go test ./...`, `go test -race -short ./...`, `gofmt -l .` (empty), `golangci-lint run ./...` (0 issues), `python3 scripts/check-links.py` (72 files), and `python3 -m json.tool docs/tracker/progress.json` all passed. QEMU lab tests were skipped as requested; they are scheduled for the parent coordinator after merge.
 
 - **Status:** In progress — 2026-12-16 pre-v1 review fixed on branch `fix/release-review-findings` (uncommitted); live lab verification pending
-- **Updated:** 2026-12-22
+- **Updated:** 2026-12-24
 
 OLY-33 records the pre-release source review in [the report](../../security/review-2026-11-06.md). No product fixes were made. ADR reviewed; no decision is introduced by a findings-only review. `govulncheck ./...` found no reachable vulnerabilities and one non-reachable module advisory. Build and vet passed; gofmt was clean; the full suite failed on the three known macOS cases `TestUploadGeneration`, `TestUploadActivatorVersionAndPublication`, and `TestToolEntryReuseAndVerification`. No QEMU lab, live release or server testing was performed. Relative Markdown links and anchors in `docs/` resolved, and tracker JSON parsed successfully.
 

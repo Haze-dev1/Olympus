@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -89,7 +91,7 @@ func (r Resolver) index(ctx context.Context, ref, name, version string) (string,
 		Path:   "/v2/" + repo + "/manifests/" + version,
 	}).String()
 
-	body, mediaType, err := r.manifest(ctx, endpoint, repo)
+	body, mediaType, err := r.manifest(ctx, endpoint, repo, registry)
 	if err != nil {
 		return "", nil, err
 	}
@@ -158,7 +160,11 @@ func splitRegistry(name string) (registry, repo string) {
 		first := name[:i]
 		if strings.ContainsAny(first, ".:") || first == "localhost" {
 			if first == "docker.io" || first == "index.docker.io" {
-				return "registry-1.docker.io", name[i+1:]
+				repo := name[i+1:]
+				if !strings.Contains(repo, "/") {
+					repo = "library/" + repo
+				}
+				return "registry-1.docker.io", repo
 			}
 			return first, name[i+1:]
 		}
@@ -167,8 +173,8 @@ func splitRegistry(name string) (registry, repo string) {
 	return "registry-1.docker.io", "library/" + name
 }
 
-func (r Resolver) manifest(ctx context.Context, endpoint, repo string) ([]byte, string, error) {
-	resp, err := r.get(ctx, endpoint, "")
+func (r Resolver) manifest(ctx context.Context, endpoint, repo, registry string) ([]byte, string, error) {
+	resp, err := r.get(ctx, endpoint, "", registry)
 	if err != nil {
 		return nil, "", err
 	}
@@ -179,7 +185,7 @@ func (r Resolver) manifest(ctx context.Context, endpoint, repo string) ([]byte, 
 		if err != nil {
 			return nil, "", err
 		}
-		resp, err = r.get(ctx, endpoint, token)
+		resp, err = r.get(ctx, endpoint, token, registry)
 		if err != nil {
 			return nil, "", err
 		}
@@ -220,8 +226,12 @@ func (r Resolver) token(ctx context.Context, challenge, registry, repo string) (
 	u, err := url.Parse(realm)
 	// The registry chooses this URL and the request leaves the operator's
 	// machine: require TLS, and no local address unless it is the registry's own.
-	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || r.Scheme != "http")) || (localHost(u.Hostname()) && u.Host != registry) {
+	invalidScheme := u != nil && u.Scheme != "https" && (u.Scheme != "http" || r.Scheme != "http")
+	if err != nil || invalidScheme || u.Hostname() == "" {
 		return "", fmt.Errorf("lock: invalid registry auth realm %q", realm)
+	}
+	if r.Scheme != "http" && localHost(u.Hostname()) && !strings.EqualFold(u.Hostname(), registryHost(registry)) {
+		return "", fmt.Errorf("lock: registry auth realm points to a local address")
 	}
 	q := u.Query()
 	if service := params["service"]; service != "" {
@@ -238,7 +248,11 @@ func (r Resolver) token(ctx context.Context, challenge, registry, repo string) (
 	if err != nil {
 		return "", fmt.Errorf("lock: build token request: %w", err)
 	}
-	resp, err := r.client().Do(req)
+	client, err := r.client(ctx, registry)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("lock: fetch registry token: %w", err)
 	}
@@ -262,27 +276,45 @@ func (r Resolver) token(ctx context.Context, challenge, registry, repo string) (
 	return "", fmt.Errorf("lock: token endpoint returned no token")
 }
 
-func localHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified())
-}
-
 func parseChallenge(s string) map[string]string {
 	params := map[string]string{}
-	for part := range strings.SplitSeq(s, ",") {
+	quoted, escaped, start := false, false, 0
+	for i := 0; i <= len(s); i++ {
+		if i < len(s) {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if quoted && s[i] == '\\' {
+				escaped = true
+				continue
+			}
+			if s[i] == '"' {
+				quoted = !quoted
+				continue
+			}
+			if s[i] != ',' || quoted {
+				continue
+			}
+		}
+		part := s[start:i]
+		start = i + 1
 		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if !ok {
 			continue
 		}
-		params[strings.ToLower(strings.TrimSpace(key))] = strings.Trim(strings.TrimSpace(value), `"`)
+		value = strings.TrimSpace(value)
+		if strings.HasPrefix(value, `"`) {
+			if unquoted, err := strconv.Unquote(value); err == nil {
+				value = unquoted
+			}
+		}
+		params[strings.ToLower(strings.TrimSpace(key))] = strings.Trim(value, `"`)
 	}
 	return params
 }
 
-func (r Resolver) get(ctx context.Context, endpoint, token string) (*http.Response, error) {
+func (r Resolver) get(ctx context.Context, endpoint, token, registry string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("lock: build manifest request: %w", err)
@@ -291,28 +323,93 @@ func (r Resolver) get(ctx context.Context, endpoint, token string) (*http.Respon
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := r.client().Do(req)
+	client, err := r.client(ctx, registry)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("lock: fetch manifest: %w", err)
 	}
 	return resp, nil
 }
 
-func defaultClient() *http.Client {
-	return &http.Client{
-		Timeout: 30 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > 10 || (req.URL.Scheme != "https" && via[0].URL.Scheme == "https") {
-				return errors.New("lock: refused registry redirect")
-			}
-			return nil
-		},
+func (r Resolver) client(ctx context.Context, registry string) (*http.Client, error) {
+	base := r.Client
+	if base == nil {
+		base = &http.Client{Timeout: 30 * time.Second}
 	}
+	client := *base
+	transport, ok := base.Transport.(*http.Transport)
+	if base.Transport == nil {
+		transport, ok = http.DefaultTransport.(*http.Transport)
+	}
+	if !ok {
+		if r.Scheme != "http" {
+			return nil, fmt.Errorf("lock: registry client transport cannot enforce address checks")
+		}
+	} else {
+		transport = transport.Clone()
+		if r.Scheme != "http" {
+			transport.Proxy = nil
+			transport.DialTLSContext = nil
+			allowed := map[string]bool{}
+			if host := registryHost(registry); host != "" {
+				ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+				if err == nil {
+					for _, ip := range ips {
+						allowed[ip.String()] = true
+					}
+				}
+			}
+			transport.DialContext = (&net.Dialer{
+				Timeout:   30 * time.Second,
+				KeepAlive: 30 * time.Second,
+				Control: func(_, address string, _ syscall.RawConn) error {
+					host, _, err := net.SplitHostPort(address)
+					if err != nil {
+						return err
+					}
+					ip := net.ParseIP(host)
+					if ip == nil || unsafeRegistryIP(ip) && !allowed[ip.String()] {
+						return fmt.Errorf("lock: registry connection to a non-public address is blocked")
+					}
+					return nil
+				},
+			}).DialContext
+		}
+		client.Transport = transport
+	}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			req.Header.Del("Authorization")
+		}
+		if r.Scheme != "http" && (req.URL.Scheme != "https" || localHost(req.URL.Hostname()) && !strings.EqualFold(req.URL.Hostname(), registryHost(registry))) {
+			return fmt.Errorf("lock: registry redirect to a local or insecure address is blocked")
+		}
+		if len(via) > 10 {
+			return errors.New("lock: refused registry redirect")
+		}
+		return nil
+	}
+	return &client, nil
 }
 
-func (r Resolver) client() *http.Client {
-	if r.Client != nil {
-		return r.Client
+func registryHost(registry string) string {
+	if host, _, err := net.SplitHostPort(registry); err == nil {
+		return strings.Trim(host, "[]")
 	}
-	return defaultClient()
+	return strings.Trim(registry, "[]")
+}
+
+func localHost(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && unsafeRegistryIP(ip)
+}
+
+func unsafeRegistryIP(ip net.IP) bool {
+	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1]&0xc0 == 64 {
+		return true
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
 }
