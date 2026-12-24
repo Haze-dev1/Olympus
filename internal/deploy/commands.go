@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/Haze-dev1/Olympus/internal/remote"
 )
 
 // UseServer checks privilege without installing anything, for read and cleanup commands.
@@ -67,7 +69,22 @@ func (c *Client) SecretState(ctx context.Context, tools []string, haveCurrent bo
 	return key, fingerprints, nil
 }
 
-func (c *Client) Status(ctx context.Context) ([]byte, error) {
+// Status queries the verified activator, or returns nil on a server with neither a current generation nor a journal.
+func (c *Client) Status(ctx context.Context, local string) ([]byte, error) {
+	args := []string{"test", "-e", root + "/current", "-o", "-e", root + "/state.json"}
+	if c.sudo {
+		args = remote.Sudo(args)
+	}
+	if _, _, err := c.Conn.Run(ctx, args, nil); err != nil {
+		var exit interface{ ExitStatus() int }
+		if errors.As(err, &exit) && exit.ExitStatus() == 1 {
+			return nil, nil
+		}
+		return nil, errors.New("status: cannot check server state")
+	}
+	if err := c.VerifyActivator(ctx, local); err != nil {
+		return nil, err
+	}
 	return c.run(ctx, []string{c.binary, "status", "--server", "--json"}, nil)
 }
 

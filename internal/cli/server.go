@@ -160,8 +160,8 @@ func server(args []string, out, stderr io.Writer) int {
 		if flags.NArg() != 0 {
 			return 1
 		}
-		var result []activate.ToolStatus
-		result, err = a.Status(context.Background())
+		var result activate.StatusResult
+		result, err = a.Status(ctx)
 		if err == nil {
 			err = json.NewEncoder(out).Encode(result)
 		}

@@ -15,6 +15,7 @@ import (
 	"time"
 )
 
+// ToolStatus describes a tool in the confirmed generation.
 type ToolStatus struct {
 	Name       string `json:"name"`
 	State      string `json:"state"`
@@ -23,17 +24,53 @@ type ToolStatus struct {
 	Generation int    `json:"generation"`
 }
 
-func (a *Activator) Status(ctx context.Context) ([]ToolStatus, error) {
-	if _, err := os.Lstat(a.currentLink()); errors.Is(err, os.ErrNotExist) {
-		return []ToolStatus{}, nil
+// StatusResult reports either the current tools or an interrupted activation.
+type StatusResult struct {
+	Tools       []ToolStatus           `json:"tools"`
+	Interrupted *InterruptedActivation `json:"interrupted_activation,omitempty"`
+}
+
+// InterruptedActivation describes an unconfirmed journal that needs recovery.
+type InterruptedActivation struct {
+	Phase   string `json:"phase"`
+	Message string `json:"message"`
+}
+
+// Status inspects the activation journal and current tools without recovering or writing state.
+func (a *Activator) Status(ctx context.Context) (StatusResult, error) {
+	result := StatusResult{Tools: []ToolStatus{}}
+	state, err := a.readState()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return result, err
 	}
-	t, n, ok, err := a.current()
+	t, n, current, err := a.current()
 	if err != nil {
-		return nil, err
+		return result, err
 	}
-	if !ok {
-		return []ToolStatus{}, nil
+	if state.unfinished() && !state.committed(current, n) {
+		expired := !state.Deadline.IsZero() && !a.clock().Now().Before(state.Deadline)
+		held, err := a.activationLockHeld()
+		if err != nil {
+			return result, err
+		}
+		if expired || !held {
+			// The running containers may belong to the candidate, not current.
+			result.Interrupted = &InterruptedActivation{
+				Phase: state.Status,
+				Message: "Activation interrupted before confirmation (" + state.Status + "). " +
+					"The next server write command (for example, olym gc) will revert it if it is still unfinished.",
+			}
+			return result, nil
+		}
 	}
+	if !current {
+		return result, nil
+	}
+	result.Tools, err = a.toolStatus(ctx, t, n)
+	return result, err
+}
+
+func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStatus, error) {
 	//nolint:gosec // G204: arguments are fixed strings and sanitized paths, no shell interpolation (A2)
 	cmd := exec.CommandContext(ctx, "docker", "compose", "-p", Project, "-f", t.composeFile(), "ps", "--all", "--format", "json")
 	b, err := cmd.Output()
