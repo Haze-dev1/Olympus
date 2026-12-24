@@ -4,6 +4,15 @@
 - **Milestone:** M1
 - **Plan:** [plans/v1.md](../../plans/v1.md)
 
+## Issue #83 · Activation crash windows · 2026-12-24
+
+- Failed `publish` removes its numbered link when `current` cannot be updated. Recovery removes all generation links newer than the journal base before closing the transaction.
+- Revert teardown now removes `current` only after Compose down succeeds, and leaves the journal open whenever teardown or current cleanup fails. Failed reactivation also tears down the failed project before recording `rollback_failed`.
+- Status JSON includes `recovery_required`; `status` continues to report abandoned `activating`, `awaiting-confirm`, and `rollback_failed` journals. `apply` checks that field before the unchanged-generation shortcut and reaches activator recovery when needed. ADR 0064 records the status contract.
+- Table-driven status and CLI coverage plus activator regressions cover failed publish cleanup, generation pruning, failed teardown retryability, and successful teardown after a failed reactivation. `go test ./internal/activate/... ./internal/cli/... -count=1` passed.
+- Full validation passed: build, vet, `go test ./...`, `go test -race -short ./...`, `gofmt -l .` (empty), `golangci-lint run ./...` (0 issues), `scripts/check-links.py` (72 files), and tracker JSON validation. QEMU lab tests were intentionally skipped for the parent coordinator.
+- Security: cleanup uses only numeric generation links in the Olympus root and the fixed Olympus Compose project. No secrets enter logs, status, or process arguments. No external security scan was run.
+
 The server-side activator (`internal/activate`): it takes the lock, installs a generation's secrets, brings it up through Docker Compose, health-checks every tool in parallel, and either makes it current after a confirmation or re-activates the previous generation. It also implements `confirm`, `rollback` and `gc` ([TRD](../../TRD.md) sections 5.4, 7.1, 8.1–8.6, 9.2, 10.1 and 11; [edge cases](../../edgecases/apply.md#during-apply) and [#generations](../../edgecases/apply.md#generations); [ADR 0027](../../ADR.md#0027-activate-a-generation-from-the-store-by-manifest-id)).
 
 ## Scope

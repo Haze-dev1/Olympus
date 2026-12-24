@@ -940,6 +940,98 @@ func TestRevertReportsWhenRollbackItselfFails(t *testing.T) {
 	}
 }
 
+func TestPublishRemovesGenerationWhenCurrentCannotBePointed(t *testing.T) {
+	f := newFixture(t)
+	id := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	if err := f.ensureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(f.Root, ".current.tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "keep"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.publish(id); err == nil {
+		t.Fatal("publish succeeded with an invalid temporary current path")
+	}
+	if exists(filepath.Join(f.Root, "generations", "1")) {
+		t.Fatal("unconfirmed generation link survived failed publish")
+	}
+}
+
+func TestFailedTeardownKeepsRollbackJournalOpen(t *testing.T) {
+	f := newFixture(t)
+	id := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	if err := f.ensureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.writeState(State{Version: 1, ID: id, Status: StatusActivating, Journal: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.fail["down"] = errors.New("down failed")
+	err := f.revertDown(context.Background(), target{id: id, dir: filepath.Join(f.Root, "store", "gen-"+id)}, errors.New("activation failed"))
+	var failed *RollbackFailedError
+	if !errors.As(err, &failed) {
+		t.Fatalf("revertDown = %v, want RollbackFailedError", err)
+	}
+	if got := f.mustState(t).Status; got != StatusActivating {
+		t.Errorf("journal status = %q, want open activating journal", got)
+	}
+}
+
+func TestFailedReactivationTakesDownAndRemovesCurrent(t *testing.T) {
+	f := newFixture(t)
+	prevID := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	f.activate(t, prevID)
+	candidateID := f.addGeneration(t, "gen2", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	prev, _, ok, err := f.current()
+	if err != nil || !ok {
+		t.Fatalf("current = %v, %t, %v", prev, ok, err)
+	}
+	f.runner.fail["up"] = errors.New("up failed")
+	if err := f.writeState(State{Version: 1, ID: candidateID, Status: StatusActivating, Journal: true, Base: 1}); err != nil {
+		t.Fatal(err)
+	}
+	err = f.revertOrDown(context.Background(), target{id: candidateID, dir: filepath.Join(f.Root, "store", "gen-"+candidateID)}, errors.New("activation failed"), nil)
+	var failed *RollbackFailedError
+	if !errors.As(err, &failed) {
+		t.Fatalf("revertOrDown = %v, want RollbackFailedError", err)
+	}
+	if exists(f.currentLink()) {
+		t.Fatal("current survived successful teardown")
+	}
+	if got := f.runner.count("down"); got != 1 {
+		t.Errorf("down calls = %d, want 1", got)
+	}
+	if got := f.mustState(t).Status; got != StatusRollbackFailed {
+		t.Errorf("journal status = %q, want %q", got, StatusRollbackFailed)
+	}
+}
+
+func TestInterruptedRecoveryRemovesGenerationsAboveBase(t *testing.T) {
+	f := newFixture(t)
+	base := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	f.activate(t, base)
+	candidate := f.addGeneration(t, "gen2", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	if err := f.ensureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "store", "gen-"+candidate), filepath.Join(f.Root, "generations", "2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.writeState(State{Version: 1, ID: candidate, Status: StatusAwaiting, Journal: true, Base: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.recoverInterrupted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(f.Root, "generations", "2")) {
+		t.Fatal("generation above the journal base survived recovery")
+	}
+}
+
 func TestFailedActivationRestoresThePreviousSecrets(t *testing.T) {
 	f := newFixture(t)
 	tools := map[string]generation.Tool{"observatory": tool("model_key")}

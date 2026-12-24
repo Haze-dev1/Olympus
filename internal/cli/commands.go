@@ -45,6 +45,14 @@ func warnDevActivator(stderr io.Writer, unsafeDevActivator bool) {
 	}
 }
 
+func recoveryRequired(statusJSON []byte) (bool, error) {
+	var status activate.StatusResult
+	if len(statusJSON) > 0 && json.Unmarshal(statusJSON, &status) != nil {
+		return false, errors.New("invalid server status")
+	}
+	return status.RecoveryRequired, nil
+}
+
 func manageGeneration(command string, in eval.Inputs, g *generation.Generation, file, known, activator, saved, output string, yes, detailed, unsafeDevActivator bool, out, stderr io.Writer) int {
 	if err := deploy.CheckReleaseBuild(eval.Version); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -144,8 +152,12 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 	}
 	// A new CLI version has to install its activator even when no tool changes.
 	if len(diff.Changes) == 0 && current.Olym == g.Manifest.Olym {
-		fmt.Fprintln(out, "No changes.")
-		return 0
+		b, e := c.Status(ctx, activator)
+		needsRecovery, statusErr := recoveryRequired(b)
+		if e == nil && statusErr == nil && !needsRecovery {
+			fmt.Fprintln(out, "No changes.")
+			return 0
+		}
 	}
 	if !yes && !ask("Apply these changes?", stderr) {
 		fmt.Fprintln(out, "Cancelled.")

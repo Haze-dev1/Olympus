@@ -26,8 +26,9 @@ type ToolStatus struct {
 
 // StatusResult reports either the current tools or an interrupted activation.
 type StatusResult struct {
-	Tools       []ToolStatus           `json:"tools"`
-	Interrupted *InterruptedActivation `json:"interrupted_activation,omitempty"`
+	Tools            []ToolStatus           `json:"tools"`
+	Interrupted      *InterruptedActivation `json:"interrupted_activation,omitempty"`
+	RecoveryRequired bool                   `json:"recovery_required,omitempty"`
 }
 
 // InterruptedActivation describes an unconfirmed journal that needs recovery.
@@ -48,6 +49,7 @@ func (a *Activator) Status(ctx context.Context) (StatusResult, error) {
 		return result, err
 	}
 	if state.unfinished() && !state.committed(current, n) {
+		result.RecoveryRequired = true
 		expired := !state.Deadline.IsZero() && !a.clock().Now().Before(state.Deadline)
 		held, err := a.activationLockHeld()
 		if err != nil {

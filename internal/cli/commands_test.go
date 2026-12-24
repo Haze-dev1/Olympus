@@ -176,3 +176,27 @@ func TestCommandHelpAndInvalidOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+		want bool
+		bad  bool
+	}{
+		{name: "no journal", json: `{"tools":[]}`},
+		{name: "interrupted activation", json: `{"tools":[],"interrupted_activation":{"phase":"activating"},"recovery_required":true}`, want: true},
+		{name: "rollback failed", json: `{"tools":[],"recovery_required":true}`, want: true},
+		{name: "invalid response", json: `{`, bad: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := recoveryRequired([]byte(tc.json))
+			if (err != nil) != tc.bad {
+				t.Fatalf("recoveryRequired error = %v, want bad=%t", err, tc.bad)
+			}
+			if err == nil && got != tc.want {
+				t.Errorf("recoveryRequired = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
