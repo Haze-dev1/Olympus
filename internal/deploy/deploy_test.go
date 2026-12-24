@@ -261,7 +261,7 @@ func TestActivateFreshConnectionAndExitCodes(t *testing.T) {
 					if poll == 0 {
 						return nil, nil, errors.New("no state")
 					}
-					b, _ := json.Marshal(activate.State{Request: request, Version: 1, ID: g.Manifest.ID, Status: activate.StatusAwaiting, Nonce: "nonce"})
+					b, _ := json.Marshal(activate.State{Request: request, Version: 1, ID: g.Manifest.ID, Status: activate.StatusAwaiting, Nonce: "nonce", Deadline: time.Now().Add(time.Minute)})
 					return b, nil, nil
 				}
 				return okOutput("test")
@@ -283,6 +283,88 @@ func TestActivateRechecksBinary(t *testing.T) {
 	code, err := c.Activate(context.Background(), testGeneration(t).Manifest.ID)
 	if code != 1 || err == nil || len(f.calls) != 1 {
 		t.Fatal("ran mismatched activator")
+	}
+}
+
+func TestActivateVanishedUnitReturnsPromptly(t *testing.T) {
+	for _, state := range []string{"LoadState=not-found\nActiveState=inactive\nSubState=dead", "LoadState=loaded\nActiveState=inactive\nSubState=dead"} {
+		t.Run(strings.ReplaceAll(strings.Split(state, "\n")[0], "=", "-"), func(t *testing.T) {
+			f := &fakeConn{run: func(a []string, _ io.Reader) ([]byte, []byte, error) {
+				switch a[0] {
+				case "sha256sum":
+					return okOutput("digest  binary")
+				case "systemctl":
+					return okOutput(state + "\nExecMainCode=0")
+				default:
+					return okOutput("test")
+				}
+			}}
+			c := Client{Conn: f, Version: "test", binary: root + "/bin/olym-test", checksum: "digest", PollInterval: time.Hour, Reconnect: func() (Connection, error) { t.Fatal("unexpected reconnect"); return nil, nil }}
+			started := time.Now()
+			code, err := c.Activate(context.Background(), testGeneration(t).Manifest.ID)
+			if code != 1 || err == nil || !strings.Contains(err.Error(), "unit vanished") {
+				t.Fatalf("got (%d, %v), want vanished-unit error", code, err)
+			}
+			if time.Since(started) >= time.Second {
+				t.Fatal("vanished unit did not return promptly")
+			}
+		})
+	}
+}
+
+func TestActivateRetriesTransientConfirmFailures(t *testing.T) {
+	for _, failAt := range []string{"reconnect", "confirm"} {
+		t.Run(failAt, func(t *testing.T) {
+			g := testGeneration(t)
+			polls, reconnects, confirms := 0, 0, 0
+			confirmed := false
+			request := ""
+			fresh := &fakeConn{run: func([]string, io.Reader) ([]byte, []byte, error) {
+				confirms++
+				if failAt == "confirm" && confirms == 1 {
+					return nil, nil, errors.New("temporary reset")
+				}
+				confirmed = true
+				return okOutput("test")
+			}}
+			f := &fakeConn{run: func(a []string, _ io.Reader) ([]byte, []byte, error) {
+				switch a[0] {
+				case "sha256sum":
+					return okOutput("digest  binary")
+				case "systemd-run":
+					for i, v := range a {
+						if v == "-request" {
+							request = a[i+1]
+						}
+					}
+				case "systemctl":
+					polls++
+					if confirmed {
+						return okOutput("ActiveState=inactive\nSubState=exited\nExecMainStatus=0\nExecMainCode=1")
+					}
+					return okOutput("LoadState=loaded\nActiveState=active\nSubState=running\nExecMainStatus=0\nExecMainCode=0")
+				case "cat":
+					if polls == 0 {
+						return nil, nil, errors.New("no state")
+					}
+					state := activate.State{Request: request, Version: 1, ID: g.Manifest.ID, Status: activate.StatusAwaiting, Nonce: "nonce", Deadline: time.Now().Add(time.Minute)}
+					b, _ := json.Marshal(state)
+					return b, nil, nil
+				}
+				return okOutput("test")
+			}}
+			c := Client{Conn: f, Version: "test", binary: root + "/bin/olym-test", checksum: "digest", PollInterval: time.Millisecond, Reconnect: func() (Connection, error) {
+				reconnects++
+				if failAt == "reconnect" && reconnects == 1 {
+					return nil, errors.New("temporary reset")
+				}
+				return fresh, nil
+			}}
+			code, err := c.Activate(context.Background(), g.Manifest.ID)
+			if code != 0 || err != nil || reconnects < 2 || confirms < 1 || !fresh.closed || polls < 2 {
+				t.Fatalf("got (%d, %v), reconnects=%d confirms=%d polls=%d closed=%t", code, err, reconnects, confirms, polls, fresh.closed)
+			}
+		})
 	}
 }
 
