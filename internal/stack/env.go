@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// ReadEnv resolves the named variables from the .env file, then from the process
-// environment. check and apply share it so they accept exactly the same input.
+// ReadEnv resolves the named variables from the .env file. Check and apply share
+// it so they accept exactly the same input.
 // Problems never quote a value. A name missing from the result is unset or empty.
 func ReadEnv(file string, needed map[string]bool) (values map[string]string, line int, err error) {
 	values = map[string]string{}
@@ -47,11 +47,6 @@ func ReadEnv(file string, needed map[string]bool) (values map[string]string, lin
 		}
 		if scanner.Err() != nil {
 			return values, line + 1, errors.New("cannot read environment file")
-		}
-	}
-	for name := range needed {
-		if !seen[name] && os.Getenv(name) != "" {
-			values[name] = os.Getenv(name)
 		}
 	}
 	return values, bad, err

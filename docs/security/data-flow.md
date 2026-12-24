@@ -56,7 +56,7 @@ There is no web application, database, or multi-user login in Olympus v1 ([ADR 0
 ### Boundary 2: Operator Workstation `.env` → CLI Memory
 - Secret values are resolved only when executing deployment commands (`plan`, `apply`) in `toolSecrets` ([internal/cli/secrets.go](../../internal/cli/secrets.go), line 19).
 - Values are read directly from `<stack-dir>/.env`; there is **no process-environment fallback** for stack tool secrets ([internal/cli/secrets.go](../../internal/cli/secrets.go), line 18).
-- Multi-line values and null bytes are rejected ([internal/cli/secrets.go](../../internal/cli/secrets.go), line 67).
+- Values containing null bytes, carriage returns, or line feeds are rejected ([internal/stack/env.go](../../internal/stack/env.go), line 60).
 - Reserved secret names (`environment`, `fingerprints.json`) and undeclared recipe secrets are rejected ([internal/cli/secrets.go](../../internal/cli/secrets.go), line 79, line 84).
 
 ### Boundary 3: CLI → Remote Host over SSH

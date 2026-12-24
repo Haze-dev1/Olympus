@@ -109,6 +109,44 @@ func TestEnvNamesOnly(t *testing.T) {
 	}
 }
 
+func TestReadEnv(t *testing.T) {
+	cases := []struct {
+		name  string
+		file  bool
+		value string
+		want  string
+	}{
+		{name: "process environment only"},
+		{name: "null byte", file: true, value: "AUTH=before\x00after\n", want: "not supported"},
+		{name: "carriage return", file: true, value: "AUTH=before\rinside\n", want: "not supported"},
+		{name: "line feed", file: true, value: "AUTH=\"before\nafter\"\n", want: "invalid quoted value"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AUTH", "process-only-secret")
+			file := filepath.Join(t.TempDir(), ".env")
+			if tc.file {
+				if err := os.WriteFile(file, []byte(tc.value), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			values, _, err := ReadEnv(file, map[string]bool{"AUTH": true})
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := values["AUTH"]; ok {
+					t.Fatal("read process environment value without .env assignment")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got error %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLargeIntegerValidationAndDecode(t *testing.T) {
 	body := "server: {host: offline.test, port: 8642, keep: 9007199254740993}\nagents: {demo: {recipe: observatory}}\n"
 	s, d := Parse("stack.yaml", []byte(body))

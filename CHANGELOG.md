@@ -2,6 +2,7 @@
 
 ## Development
 
+- Fixed issue #81: tool secrets now resolve only from the stack `.env` file, and `.env` secret values containing null bytes, carriage returns, or line feeds are rejected.
 - Documented upstream `nousresearch/hermes-agent:v0.22.7` container-log exposure for rejected `TELEGRAM_BOT_TOKEN` values in `recipes/hermes/README.md` and `docs/security/data-flow.md` (issue #90): upstream Hermes logs a rejected token verbatim to container stderr, persisted by Docker's default JSON log driver, while Olympus itself leaks no secrets across CLI output, locks, generations, store, activator logs, or `0600` secret files. Documentation only; no ADR.
 
 - Fixed the bundled CLI lab suites to pass command-specific flags. Read-only `status` now reports an interrupted activation, including on first deploy, and explains that the next server write that takes the lock will revert it. `status --json` now returns a `tools` array inside an object with optional `interrupted_activation` details. Corrected the store-drift edge case to say `apply` refuses to overwrite the entry (ADR 0063).
