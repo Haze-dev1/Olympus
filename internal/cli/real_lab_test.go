@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -245,8 +246,10 @@ assert "OLYM_SENTINEL_" not in Path("/opt/data/.env").read_text()
 			t.Fatalf("missing %s skill", name)
 		}
 	}
-	if b, _, err := c.Run(ctx, remote.Sudo([]string{"grep", "-R", "-l", "OLYM_SENTINEL_", "/var/lib/olympus/store", "/var/lib/olympus/log"}), nil); err == nil || len(b) > 0 {
-		t.Fatal("sentinel in store or activation logs")
+	grepOut, _, grepErr := c.Run(ctx, remote.Sudo([]string{"grep", "-R", "-l", "OLYM_SENTINEL_", "/var/lib/olympus/store", "/var/lib/olympus/log"}), nil)
+	var grepExit interface{ ExitStatus() int }
+	if !errors.As(grepErr, &grepExit) || grepExit.ExitStatus() != 1 || len(grepOut) != 0 {
+		t.Fatalf("store or activation log scan returned %d stdout bytes and %v, want no output and grep exit 1", len(grepOut), grepErr)
 	}
 	first := ids()
 	if len(first) != 6 {

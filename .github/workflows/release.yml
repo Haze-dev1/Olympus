@@ -49,7 +49,7 @@ jobs:
           test -n "$amd64" && test -n "$arm64"
           check_dir="$RUNNER_TEMP/bundle-check"
           mkdir -p "$check_dir"
-          cp dist/olym-activator_linux_amd64 dist/olym-activator_linux_arm64 "$check_dir/"
+          cp dist/olym_linux_amd64 dist/olym-activator_linux_amd64 dist/olym-activator_linux_arm64 "$check_dir/"
           go test -c -o "$check_dir/deploy.test" \
             -ldflags="-X github.com/Haze-dev1/Olympus/internal/deploy.ReleaseChecksumLinuxAmd64=${amd64} -X github.com/Haze-dev1/Olympus/internal/deploy.ReleaseChecksumLinuxArm64=${arm64}" \
             ./internal/deploy

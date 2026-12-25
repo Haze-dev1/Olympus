@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -521,8 +522,10 @@ templates:
 		t.Fatal("gc did not recover the interrupted activation")
 	}
 	t.Log("killed detached activator: status reported interruption without writing; gc reverted it")
-	if b, _, e := c.Run(ctx, remote.Sudo([]string{"grep", "-R", "-l", "OLYM_SENTINEL_", "/var/lib/olympus/store", "/var/lib/olympus/log"}), nil); e == nil || len(b) > 0 {
-		t.Fatal("sentinel in store or activation logs")
+	grepOut, _, grepErr := c.Run(ctx, remote.Sudo([]string{"grep", "-R", "-l", "OLYM_SENTINEL_", "/var/lib/olympus/store", "/var/lib/olympus/log"}), nil)
+	var grepExit interface{ ExitStatus() int }
+	if !errors.As(grepErr, &grepExit) || grepExit.ExitStatus() != 1 || len(grepOut) != 0 {
+		t.Fatalf("store or activation log scan returned %d stdout bytes and %v, want no output and grep exit 1", len(grepOut), grepErr)
 	}
 
 	// No sentinel in durable artifacts, logs, or container logs.

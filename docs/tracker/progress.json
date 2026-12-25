@@ -76,7 +76,8 @@
     "remote-ssh": {
       "status": "done",
       "file": "features/remote-ssh.md",
-      "updated": "2026-10-20"
+      "updated": "2026-12-25",
+      "summary": "D5 joins both output streams on cancellation and closes a stalled SSH connection after one second. Verified with the race detector."
     },
     "activator": {
       "status": "done",
@@ -117,8 +118,8 @@
     "test-lab": {
       "status": "done",
       "file": "features/test-lab.md",
-      "updated": "2026-12-06",
-      "summary": "OLY-32: TestLabDeploy and TestLabM1 passed on fresh amd64 QEMU guests for Ubuntu 22.04 and Debian 12 (and TestLabM1 on Ubuntu 24.04 after the seed-mode change). TestLabTwoServers passed on two fresh Ubuntu 24.04 VMs with matching generation IDs, manifest bytes, running image and platform manifest digests, and config hashes (registry-pulled fixtures). The Linux arm64 build passed; arm64 runtime, real VPS and macOS validation remain open. The 2026-11-21 Ubuntu 24.04 results also covered TestLabRealStack with Hermes, Codex and OpenCode. On 2026-12-06, development 1fe3806 passed build, vet, unit/race and lab-script checks on Omarchy; TestLabM1 passed in 96.86 s on a fresh Ubuntu 22.04.5 amd64 QEMU/KVM VM, then the VM was stopped. No product fixes. Owner requested OLY-32 closure on the available VM evidence; real VPS, arm64 runtime and macOS client validation were unavailable/skipped for this run, and other untested release checks remain unverified. CodeRabbit review qualified leak-check coverage: killed-apply output was not scanned, and store/log grep errors with empty stdout can pass the assertion."
+      "updated": "2026-12-25",
+      "summary": "OLY-32: TestLabDeploy and TestLabM1 passed on fresh amd64 QEMU guests for Ubuntu 22.04 and Debian 12 (and TestLabM1 on Ubuntu 24.04 after the seed-mode change). TestLabTwoServers passed on two fresh Ubuntu 24.04 VMs with matching generation IDs, manifest bytes, running image and platform manifest digests, and config hashes (registry-pulled fixtures). The Linux arm64 build passed; arm64 runtime, real VPS and macOS validation remain open. The 2026-11-21 Ubuntu 24.04 results also covered TestLabRealStack with Hermes, Codex and OpenCode. On 2026-12-06, development 1fe3806 passed build, vet, unit/race and lab-script checks on Omarchy; TestLabM1 passed in 96.86 s on a fresh Ubuntu 22.04.5 amd64 QEMU/KVM VM, then the VM was stopped. No product fixes. Owner requested OLY-32 closure on the available VM evidence; real VPS, arm64 runtime and macOS client validation were unavailable/skipped for this run, and other untested release checks remain unverified. CodeRabbit review qualified leak-check coverage: killed-apply output was not scanned, and the original store/log check could miss scan errors. D8 now requires grep exit 1 with empty stdout in both lab suites. VM rerun pending."
     },
     "deploy": {
       "status": "done",
@@ -136,7 +137,7 @@
       "status": "done",
       "file": "features/release-pipeline.md",
       "updated": "2026-12-25",
-      "summary": "Cross-compile CLI and Linux activator, SHA256SUMS, activator checksum verification against release (A12), tag-triggered least-privilege two-job release workflow (read-only build/test/bundle-verify job separated from no-checkout attest/publish job with SHA-256 manifest verification and full-SHA pinned actions), and build provenance. OLY-61 adds an explicit -unsafe-dev-activator opt-in for development builds without a release checksum. OLY-70 suppresses dev warning when flag/checksums provided and distinguishes untagged release-script builds (finding 8). Local build-release.sh, SHA256SUMS, and TestReleaseBundle verified on 2026-12-25; live tag/release verification remains pending."
+      "summary": "Cross-compile CLI and Linux activator, SHA256SUMS, activator checksum verification against release (A12), tag-triggered least-privilege two-job release workflow (read-only build/test/bundle-verify job separated from no-checkout attest/publish job with SHA-256 manifest verification and full-SHA pinned actions), and build provenance. OLY-61 adds an explicit -unsafe-dev-activator opt-in for development builds without a release checksum. OLY-70 suppresses dev warning when flag/checksums provided and distinguishes untagged release-script builds (finding 8). D4 fixes the untagged version separator. Local bundle tests verified both Linux activators with the generated and explicit CLI versions on 2026-12-25. Live tag/release verification remains pending."
     },
     "security-review": {
       "status": "in_progress",
@@ -159,8 +160,8 @@
     "ci": {
       "status": "done",
       "file": "features/ci.md",
-      "updated": "2026-11-22",
-      "summary": "GitHub Actions CI on PRs and pushes to development/main: test matrix (ubuntu/macos) for build, vet, lab-tag vet and race tests; format and go mod tidy; four cross-build targets; release bundle checksum and TestReleaseBundle; docs JSON and link/anchor checks via scripts/check-links.py. Release workflow now tests before building. Local validation passed; first remote run happens on the PR."
+      "updated": "2026-12-25",
+      "summary": "GitHub Actions CI on PRs and pushes to development/main: test matrix (ubuntu/macos) for build, vet, lab-tag vet and race tests; format and go mod tidy; four cross-build targets; release bundle checksums and TestReleaseBundle with the auto-detected CLI version; docs JSON and link/anchor checks via scripts/check-links.py. Release workflow now tests before building. Local validation passed; first remote run happens on the PR."
     },
     "cli-usability": {
       "status": "done",

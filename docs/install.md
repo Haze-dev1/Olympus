@@ -54,7 +54,7 @@ To cross-compile all release targets and produce release archives with embedded 
 ./scripts/build-release.sh 0.1.0
 ```
 
-Release artifacts and `SHA256SUMS` will be placed in `dist/`. On an untagged commit with no version argument, `scripts/build-release.sh` embeds activator checksums and stamps the version as `0.1.0-dev+<shortsha>`.
+Release artifacts and `SHA256SUMS` will be placed in `dist/`. On an untagged commit with no version argument, `scripts/build-release.sh` embeds activator checksums and stamps the version as `0.1.0-dev-<shortsha>`.
 
 ## 3. Server Deployments & The Linux Activator (Rule A12)
 

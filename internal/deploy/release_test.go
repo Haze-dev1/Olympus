@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -282,32 +284,54 @@ func TestReleaseBundle(t *testing.T) {
 	if os.Getenv("OLYM_TEST_RELEASE_BUNDLE") != "1" {
 		t.Skip("requires built release bundle")
 	}
-	var uploaded []byte
-	c := Client{Version: "9.9.9", Conn: &fakeConn{run: func(a []string, in io.Reader) ([]byte, []byte, error) {
-		switch a[0] {
-		case "uname":
-			return okOutput("x86_64")
-		case "install":
-			uploaded, _ = io.ReadAll(in)
-		case "sha256sum":
-			return okOutput(fmt.Sprintf("%x  binary", sha256.Sum256(uploaded)))
-		}
-		if strings.HasPrefix(a[0], root) {
-			return okOutput("9.9.9")
-		}
-		return okOutput("")
-	}}}
-	if err := c.UploadActivator(context.Background(), ""); err != nil {
-		t.Fatalf("bundled activator rejected: %v", err)
-	}
-	b := append([]byte(nil), uploaded...)
-	b[4096] ^= 1
-	modified := filepath.Join(t.TempDir(), "modified")
-	if err := os.WriteFile(modified, b, 0755); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.UploadActivator(context.Background(), modified); err == nil || !strings.Contains(err.Error(), "checksum does not match") {
-		t.Fatalf("modified activator accepted: %v", err)
+	cli := filepath.Join(filepath.Dir(exe), "olym_"+runtime.GOOS+"_"+runtime.GOARCH)
+	out, err := exec.CommandContext(t.Context(), cli, "version").Output()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Log("bundled activator accepted; modified activator rejected")
+	version := strings.TrimSpace(string(out))
+	if version == eval.DevelopmentVersion {
+		t.Fatalf("got plain development version %q, want a tag or commit version", version)
+	}
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		t.Run(version+"/"+arch, func(t *testing.T) {
+			var uploaded []byte
+			c := Client{Version: version, Conn: &fakeConn{run: func(a []string, in io.Reader) ([]byte, []byte, error) {
+				switch a[0] {
+				case "uname":
+					return okOutput(arch)
+				case "install":
+					var err error
+					uploaded, err = io.ReadAll(in)
+					if err != nil {
+						return nil, nil, err
+					}
+				case "sha256sum":
+					return okOutput(fmt.Sprintf("%x  binary", sha256.Sum256(uploaded)))
+				}
+				if strings.HasPrefix(a[0], root) {
+					return okOutput(version)
+				}
+				return okOutput("")
+			}}}
+			if err := c.UploadActivator(t.Context(), ""); err != nil {
+				t.Fatalf("bundled activator rejected: %v", err)
+			}
+			if len(uploaded) == 0 {
+				t.Fatal("no activator uploaded")
+			}
+			uploaded = append(uploaded, 0) // Keep the ELF valid so only the checksum changes.
+			modified := filepath.Join(t.TempDir(), "modified")
+			if err := os.WriteFile(modified, uploaded, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.UploadActivator(t.Context(), modified); err == nil || !strings.Contains(err.Error(), "checksum does not match") {
+				t.Fatalf("modified activator accepted: %v", err)
+			}
+		})
+	}
 }
