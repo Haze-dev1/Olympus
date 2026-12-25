@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -107,6 +108,7 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 	}
 	sort.Strings(names)
 	result := []ToolStatus{}
+	var running []int
 	for _, name := range names {
 		s := ToolStatus{Name: name, State: "missing", Health: "none", Image: t.manifest.Tools[name].Image, Generation: n}
 		for _, r := range rows {
@@ -118,24 +120,35 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 				s.Image = r.Image
 			}
 		}
-		if s.State == "running" && a.Health != nil && a.Checker != nil {
-			checks, e := a.Health.Health(t.id)
-			if e != nil {
-				return nil, e
-			}
-			if check, ok := checks[name]; ok {
-				healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				e = a.Checker.Check(healthCtx, t.composeFile(), name, check)
-				cancel()
-				if e == nil {
-					s.Health = "healthy"
-				} else {
-					s.Health = "unhealthy"
-				}
-			}
+		if s.State == "running" {
+			running = append(running, len(result))
 		}
 		result = append(result, s)
 	}
+	if len(running) == 0 || a.Health == nil || a.Checker == nil {
+		return result, nil
+	}
+	checks, err := a.Health.Health(t.id)
+	if err != nil {
+		return nil, err
+	}
+	var wg sync.WaitGroup
+	for _, i := range running {
+		s := &result[i]
+		check, ok := checks[s.Name]
+		if !ok {
+			continue
+		}
+		wg.Go(func() {
+			healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			s.Health = "healthy"
+			if a.Checker.Check(healthCtx, t.composeFile(), s.Name, check) != nil {
+				s.Health = "unhealthy"
+			}
+		})
+	}
+	wg.Wait()
 	return result, nil
 }
 

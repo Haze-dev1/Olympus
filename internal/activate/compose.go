@@ -44,6 +44,7 @@ func (c Compose) Build(ctx context.Context, file string) error {
 	}
 	services, _ := doc["services"].(map[string]any)
 	seen := map[string]bool{}
+	var missing []string
 	for _, name := range schema.Keys(services) {
 		service, _ := services[name].(map[string]any)
 		if service["build"] == nil {
@@ -58,11 +59,12 @@ func (c Compose) Build(ctx context.Context, file string) error {
 		if exec.CommandContext(ctx, c.bin(), "image", "inspect", image).Run() == nil {
 			continue
 		}
-		if err := c.run(ctx, c.args(file, "build", "--build-arg", "SOURCE_DATE_EPOCH=0", name)); err != nil {
-			return err
-		}
+		missing = append(missing, name)
 	}
-	return nil
+	if len(missing) == 0 {
+		return nil // without names, Compose would build every service
+	}
+	return c.run(ctx, c.args(file, append([]string{"build", "--build-arg", "SOURCE_DATE_EPOCH=0"}, missing...)...))
 }
 
 // Up starts the generation's services, removing containers no longer declared.

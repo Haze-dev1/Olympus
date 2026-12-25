@@ -394,7 +394,7 @@ CLI                                         SERVER
  │ build generation G (offline)
  │ plan: read current manifest, verify current store hashes (drift)
  │── upload missing store entries ─────────► store/.incoming → store/<hash>
- │── upload activator if version missing ──► bin/olym-<ver> (checksum verified)
+ │── upload activator unless it matches ───► bin/olym-<ver> (checksum and version verified)
  │── secrets payload over stdin ───────────► incoming secrets file, 0600 (never argv)
  │── systemd-run olym activate G ───► activator (survives SSH disconnect)
  │                                            1. take flock; write lock.json; fail fast if held
@@ -441,7 +441,7 @@ Fingerprints include both named secret and environment delivery targets, domain-
 
 ### 8.5 Health checks
 
-Run by the activator from the host, so images do not need `curl` or `wget`: an HTTP GET to `127.0.0.1:<port><path>` expecting a 2xx, or `docker exec <container> <command>` expecting exit 0. Each tool is polled every 2 seconds until it passes or its `timeout` (default 120 s) expires. All tools are checked in parallel; one failure fails the generation.
+Run by the activator from the host, so images do not need `curl` or `wget`: an HTTP GET to `127.0.0.1:<port><path>` expecting a 2xx, or `docker exec <container> <command>` expecting exit 0. Each tool is polled every 2 seconds until it passes or its `timeout` (default 120 s) expires. Every check is validated before any starts. All tools are checked in parallel; the first failure stops the remaining checks, fails the generation and is the one reported.
 
 After the health checks pass and before awaiting confirmation, a forward activation runs outstanding manifest `post_install` commands in tool-name order under the activation lock. Each command runs via `docker compose exec` in its own service. The activator waits up to 120 seconds per hook and discards output. Exit zero creates an empty marker under `post-install/`. Failure rolls back or takes the project down on first apply. Rollback paths skip hooks. Completion is preserved across generation changes, garbage collection, and removal and re-addition under the same name. `destroy --delete-data` clears it. See [ADR 0052](ADR.md#0052-record-post-install-completion-by-stack-tool-name).
 

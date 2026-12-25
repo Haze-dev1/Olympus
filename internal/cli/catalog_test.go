@@ -64,7 +64,7 @@ func TestCatalogCommands(t *testing.T) {
 	defer github.Close()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "stack.yaml")
-	body := []byte("inputs: {recipes: github:owner/repo/recipes?ref=development}\nserver: {host: offline.test}\nagents: {assistant: {recipe: demo}}\n")
+	body := []byte("inputs: {recipes: github:owner/repo/recipes?ref=development}\nserver: {host: offline.test}\nagents: {assistant: {recipe: demo}, helper: {recipe: demo}}\n")
 	if err := os.WriteFile(file, body, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -106,8 +106,14 @@ func TestCatalogCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(pinned.Tools["assistant"].Platforms, ","); got != "linux/amd64" {
-		t.Fatalf("lock platforms = %q, want the resolved index platforms", got)
+	// Both tools share an image, so each command resolved it once.
+	for _, name := range []string{"assistant", "helper"} {
+		if got := strings.Join(pinned.Tools[name].Platforms, ","); got != "linux/amd64" {
+			t.Fatalf("%s: lock platforms = %q, want the resolved index platforms", name, got)
+		}
+		if got := pinned.Tools[name].Image; got != pinned.Tools["assistant"].Image {
+			t.Fatalf("%s: image = %q, want the shared digest", name, got)
+		}
 	}
 	outputDir := filepath.Join(dir, "build")
 	if code, output := invoke("build", "-o", outputDir); code != 0 {

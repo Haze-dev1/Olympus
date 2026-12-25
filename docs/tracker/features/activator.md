@@ -127,3 +127,11 @@ Reviewed the diff against A1, A2, A8 and A11: the hook argv runs through `docker
 ### Orchestrator review of OLY-67 (2026-11-22)
 
 Checked that dropping `--no-deps` from `Recreate` only pulls in the tool's own `-init` service: the evaluator emits no other `depends_on`. After merging `development`, the full offline set and whole-tree lint pass. On fresh Ubuntu 24.04 VMs `TestLabSecretRotationInit` passes in 127.2 s (it failed before the fix: the rolled-back nginx served the rejected config) and `TestLabM1` in 148.8 s.
+
+## Issue #88: parallel builds and probes, fail-fast health (2026-12-25)
+
+- `Compose.Build` still inspects each distinct image, then passes every missing service to one `docker compose build --build-arg SOURCE_DATE_EPOCH=0 <services...>`. With nothing missing it runs no build, because a bare `build` would rebuild everything.
+- `healthy` validates every check before starting any. The first failure cancels the others, and it returns only after they have stopped. The error now names that one tool rather than every failing tool.
+- `status` loads the manifest's checks once and probes running tools concurrently, each limited to 5 seconds. Output stays in tool-name order.
+- `TestHealthyRejectsInvalidSpecsBeforeChecking`, `TestHealthyCancelsSiblingsOnFirstFailure`, `TestToolStatusProbesConcurrently` and the extended `TestBuildDeduplicatesImagesAndReusesExisting` pass, also under the race detector. No real Docker build or QEMU lab run was made; the coordinator will run the lab after merge.
+- No ADR: [TRD 8.5](../../TRD.md#85-health-checks) records the fail-fast behavior. Full validation is recorded in [deploy.md](deploy.md).

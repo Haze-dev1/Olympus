@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 
 	"github.com/Haze-dev1/Olympus/internal/remote"
 )
 
-// UseServer checks privilege without installing anything, for read and cleanup commands.
+// UseServer checks privilege without installing anything, for read and cleanup
+// commands. A successful check is reused for the rest of the connection.
 func (c *Client) UseServer(ctx context.Context) error {
+	if c.privilegeKnown {
+		return nil
+	}
 	c.sudo = false
 	b, err := c.run(ctx, []string{"id", "-u"}, nil)
 	if err != nil {
@@ -26,6 +29,7 @@ func (c *Client) UseServer(ctx context.Context) error {
 			return errors.New("deploy: passwordless sudo required: sudo -n true")
 		}
 	}
+	c.privilegeKnown = true
 	return nil
 }
 
@@ -96,11 +100,10 @@ func (c *Client) ReadConfig(ctx context.Context, hash, relative string, limit in
 // VerifyActivator permits read-only commands without uploading a binary. It
 // applies the same checksum and version checks as deployment (rule A12).
 func (c *Client) VerifyActivator(ctx context.Context, local string) error {
-	machine, err := c.run(ctx, []string{"uname", "-m"}, nil)
+	arch, err := c.serverMachine(ctx)
 	if err != nil {
 		return err
 	}
-	arch := strings.TrimSpace(string(machine))
 	if err := c.checkReleaseChecksum(arch); err != nil {
 		return err
 	}
@@ -109,7 +112,7 @@ func (c *Client) VerifyActivator(ctx context.Context, local string) error {
 		if expected != "" {
 			c.binary = root + "/bin/olym-" + c.Version
 			c.checksum = expected
-			return c.verifyActivator(ctx)
+			return c.verifyBinary(ctx, c.binary, c.checksum)
 		}
 		local, err = bundledActivator(arch)
 		if err != nil {
@@ -126,5 +129,5 @@ func (c *Client) VerifyActivator(ctx context.Context, local string) error {
 	}
 	c.binary = root + "/bin/olym-" + c.Version
 	c.checksum = actual
-	return c.verifyActivator(ctx)
+	return c.verifyBinary(ctx, c.binary, c.checksum)
 }

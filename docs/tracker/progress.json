@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-24",
+  "updated": "2026-12-25",
   "phase": "implementation",
   "milestones": [
     {
@@ -70,8 +70,8 @@
     "catalog-lock": {
       "status": "done",
       "file": "features/catalog-lock.md",
-      "updated": "2026-11-22",
-      "summary": "OLY-65 adds expanded-stream and archive entry budgets to catalog extraction. The release-review finding 6 documents the exact entry and expanded-size limits and errors; finding 7 makes update fetch and verify digest-pinned indices so locks record their platforms (ADR 0061)."
+      "updated": "2026-12-25",
+      "summary": "OLY-65 adds expanded-stream and archive entry budgets to catalog extraction. The release-review finding 6 documents the exact entry and expanded-size limits and errors; finding 7 makes update fetch and verify digest-pinned indices so locks record their platforms (ADR 0061). Issue #88 resolves each distinct image once, four at a time."
     },
     "remote-ssh": {
       "status": "done",
@@ -81,9 +81,8 @@
     "activator": {
       "status": "done",
       "file": "features/activator.md",
-      "updated": "2026-11-22",
-      "updated": "2026-12-24",
-      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery prunes unconfirmed generation links, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Targeted activator and CLI tests and full offline validation pass; QEMU lab tests are delegated to the parent coordinator."
+      "updated": "2026-12-25",
+      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery prunes unconfirmed generation links, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Targeted activator and CLI tests and full offline validation pass; QEMU lab tests are delegated to the parent coordinator. Issue #88 builds missing images in one Compose call, makes health checks fail fast and probes status concurrently; lab run pending."
     },
     "recipe-format": {
       "status": "done",
@@ -124,8 +123,8 @@
     "deploy": {
       "status": "done",
       "file": "features/deploy.md",
-      "updated": "2026-11-22",
-      "summary": "OLY-68 versions readable non-secret tool store entries and gives managed-copy init services the tool's security options (ADR 0058). Offline validation, the fresh-VM M1 cycle, and the UID 1000 OpenClaw apply and file checks passed."
+      "updated": "2026-12-25",
+      "summary": "OLY-68 versions readable non-secret tool store entries and gives managed-copy init services the tool's security options (ADR 0058). Offline validation, the fresh-VM M1 cycle, and the UID 1000 OpenClaw apply and file checks passed. Issue #88 skips activator uploads that already match, batches sha256sum over SSH, reads server facts once and backs off activation polling; offline validation passed, lab run pending."
     },
     "preflight": {
       "status": "done",

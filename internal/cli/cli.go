@@ -256,17 +256,23 @@ func prepare(ctx context.Context, s *stack.Stack, file, local, command string, o
 	}
 	if refresh {
 		pinned = &lock.File{Version: 1, Inputs: map[string]lock.Input{"recipes": input}, Tools: map[string]lock.Tool{}}
+		var refs []string
 		for _, name := range schema.Keys(s.Tools()) {
 			tool := s.Tools()[name]
 			ref, err := eval.Image(inputs.Recipes[tool.Recipe].Image, tool.ImageTag)
 			if err != nil {
 				return empty, fmt.Errorf("%s: %w", name, err)
 			}
-			image, platforms, err := resolver.Resolve(ctx, ref)
-			if err != nil {
-				return empty, err
-			}
-			pinned.Tools[name] = lock.Tool{Image: image, Ref: ref, ImageTag: tool.ImageTag, Platforms: platforms}
+			refs = append(refs, ref)
+			pinned.Tools[name] = lock.Tool{Ref: ref, ImageTag: tool.ImageTag}
+		}
+		images, err := resolver.ResolveAll(ctx, refs)
+		if err != nil {
+			return empty, err
+		}
+		for name, tool := range pinned.Tools {
+			tool.Image, tool.Platforms = images[tool.Ref].Pinned, images[tool.Ref].Platforms
+			pinned.Tools[name] = tool
 		}
 		if command == "check" {
 			inputs.Images = map[string]string{}

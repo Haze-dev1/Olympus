@@ -58,6 +58,11 @@ type Client struct {
 	// development build without an embedded release checksum refuses to upload
 	// or run an activator unless this is set (security finding F3).
 	UnsafeDevActivator bool
+
+	// Server facts that cannot change during one connection.
+	osInfo         *remote.OS
+	machine        string
+	privilegeKnown bool
 }
 
 // Dial uses remote's host-key verification for both initial and confirm SSH.
@@ -88,11 +93,7 @@ func (c *Client) run(ctx context.Context, args []string, in io.Reader) ([]byte, 
 
 // PrepareServer refuses unsupported systems before making changes.
 func (c *Client) PrepareServer(ctx context.Context) error {
-	b, err := c.run(ctx, []string{"cat", "/etc/os-release"}, nil)
-	if err != nil {
-		return err
-	}
-	osInfo, err := remote.ParseOSRelease(b)
+	osInfo, err := c.serverOS(ctx)
 	if err != nil {
 		return err
 	}
@@ -111,6 +112,35 @@ func (c *Client) PrepareServer(ctx context.Context) error {
 	}
 	_, err = c.run(ctx, []string{"install", "-d", "-m", "0700", "-o", "root", "-g", "root", root, root + "/store", root + "/store/.incoming", root + "/bin"}, nil)
 	return err
+}
+
+// serverOS reads and validates the server's operating system once.
+func (c *Client) serverOS(ctx context.Context) (remote.OS, error) {
+	if c.osInfo != nil {
+		return *c.osInfo, nil
+	}
+	b, err := c.run(ctx, []string{"cat", "/etc/os-release"}, nil)
+	if err != nil {
+		return remote.OS{}, err
+	}
+	osInfo, err := remote.ParseOSRelease(b)
+	if err != nil {
+		return remote.OS{}, err
+	}
+	c.osInfo = &osInfo
+	return osInfo, nil
+}
+
+// serverMachine returns the machine name uname reports, asking the server once.
+func (c *Client) serverMachine(ctx context.Context) (string, error) {
+	if c.machine == "" {
+		out, err := c.run(ctx, []string{"uname", "-m"}, nil)
+		if err != nil {
+			return "", err
+		}
+		c.machine = strings.TrimSpace(string(out))
+	}
+	return c.machine, nil
 }
 
 func randomName() (string, error) {
@@ -233,18 +263,29 @@ func (c *Client) uploadEntry(ctx context.Context, entry string, files map[string
 	if err = c.verifyFiles(ctx, stage, files); err != nil {
 		return err
 	}
-	_, err = c.run(ctx, []string{"mv", "-T", "-n", "--", stage, destination}, nil)
+	out, err := c.run(ctx, []string{"mv", "-T", "-n", "-v", "--", stage, destination}, nil)
 	if err != nil {
 		return err
+	}
+	// A reported rename published the bytes verified above. Anything else means
+	// another run created the entry first, so check what is there.
+	if strings.HasPrefix(string(out), "renamed ") {
+		return nil
 	}
 	return c.verifyFiles(ctx, destination, files)
 }
 
 func (c *Client) verifyFiles(ctx context.Context, dir string, files map[string][]byte) error {
+	paths := make([]string, 0, len(files))
 	for _, p := range schema.Keys(files) {
-		out, err := c.run(ctx, []string{"sha256sum", "--", dir + "/" + p}, nil)
-		want := fmt.Sprintf("%x", sha256.Sum256(files[p]))
-		if err != nil || len(strings.Fields(string(out))) == 0 || strings.Fields(string(out))[0] != want {
+		paths = append(paths, dir+"/"+p)
+	}
+	sums, err := remote.SHA256Sums(ctx, func(ctx context.Context, args []string) ([]byte, error) { return c.run(ctx, args, nil) }, paths)
+	if err != nil {
+		return errors.New("deploy: uploaded file checksum mismatch")
+	}
+	for p, data := range files {
+		if sums[dir+"/"+p] != fmt.Sprintf("%x", sha256.Sum256(data)) {
 			return errors.New("deploy: uploaded file checksum mismatch")
 		}
 	}
@@ -323,17 +364,29 @@ func bundledActivator(arch string) (string, error) {
 	return filepath.Join(filepath.Dir(exe), "olym-activator_linux_"+arch), nil
 }
 
-// UploadActivator accepts a local Linux binary, including an explicit development
-// build, and verifies it against the release checksum if available (rule A12).
-func (c *Client) UploadActivator(ctx context.Context, localPath string) (result error) {
+// UploadActivator makes this version's activator the server's current one. The
+// transfer is skipped when the server already holds the expected bytes: the
+// release checksum, or the local build for a development client (rule A12).
+func (c *Client) UploadActivator(ctx context.Context, localPath string) error {
 	if !versionRE.MatchString(c.Version) {
 		return errors.New("deploy: invalid activator version")
 	}
-	machine, err := c.run(ctx, []string{"uname", "-m"}, nil)
+	if c.VerifyActivator(ctx, localPath) != nil {
+		if err := c.installActivator(ctx, localPath); err != nil {
+			return err
+		}
+	}
+	_, err := c.run(ctx, []string{"ln", "-sfn", "--", path.Base(c.binary), root + "/bin/olym"}, nil)
+	return err
+}
+
+// installActivator accepts a local Linux binary, including an explicit development
+// build, and verifies it against the release checksum if available (rule A12).
+func (c *Client) installActivator(ctx context.Context, localPath string) (result error) {
+	arch, err := c.serverMachine(ctx)
 	if err != nil {
 		return err
 	}
-	arch := strings.TrimSpace(string(machine))
 	if err := c.checkReleaseChecksum(arch); err != nil {
 		return err
 	}
@@ -377,18 +430,10 @@ func (c *Client) UploadActivator(ctx context.Context, localPath string) (result 
 	if _, err = c.run(ctx, []string{"install", "-m", "0755", "/dev/stdin", tmp}, bytes.NewReader(data)); err != nil {
 		return err
 	}
-	if err = c.verifyFiles(ctx, root+"/bin", map[string][]byte{path.Base(tmp): data}); err != nil {
+	if err = c.verifyBinary(ctx, tmp, actualChecksum); err != nil {
 		return err
-	}
-	// The version command runs only after the uploaded bytes were verified.
-	out, err := c.run(ctx, []string{tmp, "version"}, nil)
-	if err != nil || strings.TrimSpace(string(out)) != c.Version {
-		return errors.New("deploy: activator version mismatch")
 	}
 	if _, err = c.run(ctx, []string{"mv", "-T", "--", tmp, dest}, nil); err != nil {
-		return err
-	}
-	if _, err = c.run(ctx, []string{"ln", "-sfn", "--", path.Base(dest), root + "/bin/olym"}, nil); err != nil {
 		return err
 	}
 	c.binary = dest
@@ -453,7 +498,7 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 	if c.binary == "" || c.Reconnect == nil {
 		return 1, errors.New("deploy: activator upload and reconnect are required")
 	}
-	if err := c.verifyActivator(ctx); err != nil {
+	if err := c.verifyBinary(ctx, c.binary, c.checksum); err != nil {
 		return 1, err
 	}
 	var out []byte
@@ -490,6 +535,14 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 	if interval <= 0 {
 		interval = 200 * time.Millisecond
 	}
+	// Pulls and builds take minutes, so polls spread out to five intervals (one
+	// second by default) and return to one once the server awaits confirmation.
+	maxDelay := 5 * interval
+	if timeout, e := time.ParseDuration(c.ConfirmTimeout); e == nil {
+		// A slow poll must not use up a short confirmation window.
+		maxDelay = max(interval, min(maxDelay, timeout/10))
+	}
+	delay := interval
 	for {
 		// systemd is authoritative for completion, including failures before state.json.
 		out, err = c.run(ctx, []string{"systemctl", "show", unit, "--property=LoadState", "--property=ActiveState", "--property=SubState", "--property=ExecMainStatus", "--property=ExecMainCode"}, nil)
@@ -543,6 +596,7 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 			stateBytes, e := c.run(ctx, []string{"cat", root + "/state.json"}, nil)
 			var state activate.State
 			if e == nil && json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && (id == "" || state.ID == id) && state.Request == suffix && state.Status == activate.StatusAwaiting && state.Nonce != "" && state.Nonce != previous.Nonce && time.Now().Before(state.Deadline) {
+				delay = interval
 				fresh, e := c.Reconnect()
 				if e == nil {
 					args := []string{c.binary, "confirm", state.ID, state.Nonce}
@@ -560,17 +614,20 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 		select {
 		case <-ctx.Done():
 			return 1, ctx.Err()
-		case <-time.After(interval):
+		case <-time.After(delay):
 		}
+		delay = min(2*delay, maxDelay)
 	}
 }
 
-func (c *Client) verifyActivator(ctx context.Context) error {
-	out, err := c.run(ctx, []string{"sha256sum", "--", c.binary}, nil)
-	if err != nil || len(strings.Fields(string(out))) == 0 || strings.Fields(string(out))[0] != c.checksum {
+// verifyBinary runs the activator's version command only after its bytes match
+// checksum (rule A12).
+func (c *Client) verifyBinary(ctx context.Context, binary, checksum string) error {
+	out, err := c.run(ctx, []string{"sha256sum", "--", binary}, nil)
+	if err != nil || len(strings.Fields(string(out))) == 0 || strings.Fields(string(out))[0] != checksum {
 		return errors.New("deploy: activator checksum mismatch")
 	}
-	out, err = c.run(ctx, []string{c.binary, "version"}, nil)
+	out, err = c.run(ctx, []string{binary, "version"}, nil)
 	if err != nil || strings.TrimSpace(string(out)) != c.Version {
 		return errors.New("deploy: activator version mismatch")
 	}

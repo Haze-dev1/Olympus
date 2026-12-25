@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,10 +123,23 @@ func filesystemConn(t *testing.T, corrupt bool) (*fakeConn, string) {
 		if corrupt && a[0] == "sha256sum" {
 			return okOutput(strings.Repeat("0", 64) + "  file\n")
 		}
+		if runtime.GOOS == "darwin" {
+			// Stand in for the GNU options that BSD tools lack.
+			switch a[0] {
+			case "mv":
+				from, to := mapped[len(mapped)-2], mapped[len(mapped)-1]
+				if _, e := os.Lstat(to); e == nil {
+					return okOutput("")
+				}
+				return []byte("renamed '" + from + "' -> '" + to + "'\n"), nil, os.Rename(from, to)
+			case "chmod":
+				mapped = slices.DeleteFunc(mapped, func(v string) bool { return v == "--" })
+			}
+		}
 		cmd := exec.Command(mapped[0], mapped[1:]...)
 		cmd.Stdin = in
 		b, e := cmd.Output()
-		return b, nil, e
+		return bytes.ReplaceAll(b, []byte(dir), []byte(root)), nil, e
 	}
 	return f, dir
 }
@@ -369,12 +384,9 @@ func TestActivateRetriesTransientConfirmFailures(t *testing.T) {
 }
 
 func TestUploadActivatorVersionAndPublication(t *testing.T) {
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(binary)
-	if err != nil {
+	data := dummyELF64x86()
+	binary := filepath.Join(t.TempDir(), "olym")
+	if err := os.WriteFile(binary, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// A non-development version needs its release checksum (rule A12).
@@ -397,7 +409,7 @@ func TestUploadActivatorVersionAndPublication(t *testing.T) {
 				return okOutput("")
 			}}
 			c := Client{Conn: f, Version: "test", ReleaseChecksums: sums}
-			err = c.UploadActivator(context.Background(), binary)
+			err := c.UploadActivator(context.Background(), binary)
 			if (err == nil) != (version == "test") {
 				t.Fatal(err)
 			}
