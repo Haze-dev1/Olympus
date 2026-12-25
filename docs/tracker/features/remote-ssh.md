@@ -54,3 +54,9 @@ Not in this slice: uploads (TRD 3.3 names them; deferred until plan/apply needs 
 All server commands share stack settings, known_hosts flag/environment/default precedence and the terminal-only unknown-host prompt. Key negotiation prefers algorithms already pinned for that host without bypassing the host-key callback, resolving the prior lab multi-key handshake gap. The full CLI lab uses this shared setup for initial/confirmation connections and sudo bootstrap. No new dependency or separate ADR: this completes the existing SSH contract; protocol changes are in ADR 0031.
 
 Final integration evidence: the source-complete `TestLabM1` passed on a reset Ubuntu VM in 77.902 s on 2026-10-20. Build, vet, full unit suite and gofmt passed. The M1 integration section supersedes earlier slice deferrals; retained release limits are in [core-plan-apply.md](core-plan-apply.md). No external vulnerability or secret scanner was run.
+
+## D5 — Cancellation during output (2026-12-25)
+
+`Client.Run` waits for SSH to finish copying both streams before reading them. Cancellation closes the session first. If the peer stalls for one second, closing the transport also interrupts any other sessions on that connection. No new ADR is needed because this restores safe cancellation without changing the SSH protocol or host verification.
+
+`TestRunCancelDuringOutput` reproduced the race before the fix and passed 25 consecutive runs under `-race` afterward, including reuse of the connection. A temporary Go test overlay blocked the server's close reply and confirmed cancellation returned after 1.00 s under `-race`. The build, both vet modes, full uncached tests and short race suite passed on macOS arm64 with Go 1.27.3. Local lint was unavailable (`golangci-lint` missing).

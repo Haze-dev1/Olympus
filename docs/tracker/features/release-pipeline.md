@@ -70,3 +70,8 @@ OLY-70 fixes finding 8:
   - `gofmt -l .`: empty (clean).
 - **Not verified:** Pushing a live `v*` tag or running the GitHub Actions `release.yml` workflow and `actions/attest-build-provenance` / `gh release create` on GitHub.
 
+## D4 — Untagged activator uploads (2026-12-25)
+
+Untagged builds now use `0.1.0-dev-<shortsha>`. The hyphen keeps the commit in a single prerelease identifier and fits the existing activator filename check. Tagged versions, the plain development build and A12 checks are unchanged. Reviewed ADRs 0048 and 0049. No new ADR is needed because the release policy and artifact layout are unchanged.
+
+Built `0.1.0-dev-8f1041d` automatically and `0.1.0` via an explicit version on macOS arm64. All 12 manifest entries per build verified. `TestReleaseBundle` read each built CLI's version, accepted both Linux activators and rejected both modified copies by checksum. An initial test mutation broke ELF parsing, so the test now appends a byte to isolate the checksum check. No tag was published and no live upload was attempted.

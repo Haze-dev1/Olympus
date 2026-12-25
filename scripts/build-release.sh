@@ -10,7 +10,8 @@ if [ -z "$VERSION" ]; then
   if ! VERSION="$(git describe --tags --exact-match 2>/dev/null)"; then
     SHORTSHA="$(git rev-parse --short HEAD 2>/dev/null || true)"
     if [ -n "$SHORTSHA" ]; then
-      VERSION="0.1.0-dev+${SHORTSHA}"
+      # Keep the prerelease inside deploy.versionRE without relaxing filename checks.
+      VERSION="0.1.0-dev-${SHORTSHA}"
     else
       VERSION="0.1.0-dev"
     fi

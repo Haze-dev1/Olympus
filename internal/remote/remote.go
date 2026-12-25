@@ -192,14 +192,19 @@ func (c *Client) Run(ctx context.Context, args []string, stdin io.Reader) (stdou
 	if err := session.Start(joinArgs(args)); err != nil {
 		return nil, nil, fmt.Errorf("remote: start %s: %w", args[0], err)
 	}
-	// Once running, cancellation ends only this session.
+	// Once running, try to cancel only this session.
 	started()
 	done := make(chan error, 1)
 	go func() { done <- session.Wait() }()
 	select {
 	case err = <-done:
 	case <-ctx.Done():
+		// Wait joins both output copies. If the peer stalls during close,
+		// break the transport so the copies and Wait can finish.
+		timeout := time.AfterFunc(time.Second, func() { _ = c.conn.Close() })
 		_ = session.Close()
+		<-done
+		timeout.Stop()
 		err = ctx.Err()
 	}
 	if err != nil {

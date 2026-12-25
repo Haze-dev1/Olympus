@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -287,6 +288,57 @@ func TestRunQuotesArgumentsAndSendsStdin(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "boom") {
 		t.Errorf("error %q embeds stderr, which may leak a secret", err)
+	}
+}
+
+func TestRunCancelDuringOutput(t *testing.T) {
+	host := newSigner(t)
+	keyFile, pub := writeClientKey(t)
+	addr := startTestServer(t, host, pub)
+	known := knownHostsFile(t, knownhosts.Line([]string{addr}, host.PublicKey()))
+	c, err := dialTest(t, Config{Host: addr, User: "tester", KeyFile: keyFile, KnownHosts: known})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	in, feed := io.Pipe()
+	defer feed.Close()
+	done := make(chan struct{})
+	var out, stderr []byte
+	go func() {
+		defer close(done)
+		out, stderr, err = c.Run(ctx, []string{"sh", "-c", "printf err >&2; cat"}, in)
+	}()
+
+	// Exceed the SSH channel window so cat must be streaming before we
+	// cancel. Keep stdin open so the command cannot exit on its own.
+	written := make(chan error, 1)
+	go func() {
+		_, err := feed.Write(make([]byte, 4<<20))
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("command did not start streaming")
+	}
+	cancel()
+	select {
+	case <-done:
+		if !errors.Is(err, context.Canceled) || len(out) == 0 || string(stderr) != "err" {
+			t.Fatalf("got %d stdout bytes, stderr %q, error %v, want output on both streams and context.Canceled", len(out), stderr, err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled command did not return")
+	}
+	if _, _, err := c.Run(t.Context(), []string{"true"}, nil); err != nil {
+		t.Fatalf("reusing connection after cancellation: %v", err)
 	}
 }
 

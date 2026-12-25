@@ -1,7 +1,7 @@
 # CI
 
 - **Status:** Done locally; first remote run happens on the pull request.
-- **Updated:** 2026-11-22
+- **Updated:** 2026-12-25
 - **Milestone:** none (quality gate)
 - **Workflow:** [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)
 - **Link checker:** [`scripts/check-links.py`](../../../scripts/check-links.py)
@@ -17,10 +17,10 @@ Jobs (each with a status-check name and a timeout):
 | `test (ubuntu-latest)`, `test (macos-latest)` | `go build ./...`, `go vet ./...`, `go vet -tags lab ./...`, `go test ./...`, `go test -race -short ./...` |
 | `format` | fails when `gofmt -l .` prints anything or `go mod tidy` changes `go.mod`/`go.sum` (`git diff --exit-code -- go.mod go.sum`) |
 | `cross-build` (linux/amd64, linux/arm64, darwin/amd64, darwin/arm64) | `CGO_ENABLED=0 go build -o olym_<os>_<arch> ./cmd/olym` for each target |
-| `release-bundle` | `scripts/build-release.sh 0.0.0-ci` into `DIST_DIR`, `sha256sum -c SHA256SUMS` there, then `TestReleaseBundle` with `OLYM_TEST_RELEASE_BUNDLE=1` |
+| `release-bundle` | `scripts/build-release.sh` (auto-detected version) into `DIST_DIR`, `sha256sum -c SHA256SUMS` there, then `TestReleaseBundle` with `OLYM_TEST_RELEASE_BUNDLE=1` |
 | `docs` | `docs/tracker/progress.json` parses as JSON and `scripts/check-links.py` resolves relative Markdown paths and heading anchors in `docs/`, `examples/`, `recipes/` and top-level `*.md` |
 
-`TestReleaseBundle` finds the activator next to the test executable (`bundledActivator` uses `os.Executable`), so the job compiles `./internal/deploy` with `go test -c -o "$DIST_DIR/deploy.test"` and injects both activator digests from `SHA256SUMS` with `-ldflags -X`, then runs that binary from `DIST_DIR`. This exercises the rule A12 checksum verification against real release artifacts instead of a fixture.
+`TestReleaseBundle` reads the native CLI version and finds both Linux activators next to the test executable (`bundledActivator` uses `os.Executable`), so the job compiles `./internal/deploy` with `go test -c -o "$DIST_DIR/deploy.test"` and injects both activator digests from `SHA256SUMS` with `-ldflags -X`, then runs that binary from `DIST_DIR`. This exercises the rule A12 checksum verification against real release artifacts instead of a fixture.
 
 `.github/workflows/release.yml` gains one `go test ./...` step before the cross-compile step; the rest of that workflow is unchanged.
 
