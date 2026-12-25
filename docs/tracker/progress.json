@@ -135,8 +135,8 @@
     "release-pipeline": {
       "status": "done",
       "file": "features/release-pipeline.md",
-      "updated": "2026-11-22",
-      "summary": "Cross-compile CLI and Linux activator, SHA256SUMS, activator checksum verification against release (A12), tag-triggered release workflow and build provenance. OLY-61 adds an explicit -unsafe-dev-activator opt-in for development builds without a release checksum. OLY-70 suppresses dev warning when flag/checksums provided and distinguishes untagged release-script builds (finding 8). Live release verification remains pending."
+      "updated": "2026-12-25",
+      "summary": "Cross-compile CLI and Linux activator, SHA256SUMS, activator checksum verification against release (A12), tag-triggered least-privilege two-job release workflow (read-only build/test/bundle-verify job separated from no-checkout attest/publish job with SHA-256 manifest verification and full-SHA pinned actions), and build provenance. OLY-61 adds an explicit -unsafe-dev-activator opt-in for development builds without a release checksum. OLY-70 suppresses dev warning when flag/checksums provided and distinguishes untagged release-script builds (finding 8). Local build-release.sh, SHA256SUMS, and TestReleaseBundle verified on 2026-12-25; live tag/release verification remains pending."
     },
     "security-review": {
       "status": "in_progress",

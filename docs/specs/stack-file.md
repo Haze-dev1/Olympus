@@ -119,7 +119,7 @@ Explicit `-recipes <directory>` on `check` or `build` selects local development 
 
 ## Variables
 
-`${NAME}` is replaced with the value of `NAME` from `.env` next to the stack file, then from the process environment. A missing variable is an error that names the variable and every place it is used. Values are never printed.
+`${NAME}` is replaced with the value of `NAME` from `.env` next to the stack file (there is no process-environment fallback). Duplicate keys, malformed quotes, and values containing null bytes, carriage returns, or line feeds are rejected. A missing variable is an error that names the variable and every place it is used. Values are never printed.
 
 ## Validation
 

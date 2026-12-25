@@ -84,7 +84,7 @@ agents:
       model-key: ${ANTHROPIC_KEY}
 ```
 
-Reference all secrets with `${VARIABLE}`. Store secret values in a `.env` file beside `stack.yaml` and never commit it:
+Reference all secrets with `${VARIABLE}`. Store secret values in a `.env` file beside `stack.yaml` and never commit it (Olympus reads stack secret values only from this `.env` file, not from the process environment):
 
 ```sh
 echo "GH_TOKEN=ghp_your_secret_token" > .env
@@ -122,7 +122,7 @@ go build -o olym ./cmd/olym
 ./olym check -f stack.yaml
 ```
 
-Commands: `check`, `build`, `update`, `plan`, `apply`, `status`, `rollback`, `gc`, `destroy`. See [CLI Commands](docs/usage/commands.md). Try the [examples](examples/) offline with `olym check -recipes ./recipes`.
+Commands: `check`, `build`, `update`, `plan`, `apply`, `status`, `rollback`, `gc`, `destroy`, `version`. See [CLI Commands](docs/usage/commands.md). Try any of the [examples](examples/) offline with `olym check -f <example>/stack.yaml -recipes ./recipes`.
 
 ## Status
 
