@@ -194,10 +194,15 @@ func (c *Client) Run(ctx context.Context, args []string, stdin io.Reader) (stdou
 	}
 	// Once running, try to cancel only this session.
 	started()
-	done := make(chan error, 1)
-	go func() { done <- session.Wait() }()
+	done := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = session.Wait()
+		close(done)
+	}()
 	select {
-	case err = <-done:
+	case <-done:
+		err = waitErr
 	case <-ctx.Done():
 		// Wait joins both output copies. If the peer stalls during close,
 		// break the transport so the copies and Wait can finish.

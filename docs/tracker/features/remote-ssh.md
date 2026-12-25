@@ -60,3 +60,7 @@ Final integration evidence: the source-complete `TestLabM1` passed on a reset Ub
 `Client.Run` waits for SSH to finish copying both streams before reading them. Cancellation closes the session first. If the peer stalls for one second, closing the transport also interrupts any other sessions on that connection. No new ADR is needed because this restores safe cancellation without changing the SSH protocol or host verification.
 
 `TestRunCancelDuringOutput` reproduced the race before the fix and passed 25 consecutive runs under `-race` afterward, including reuse of the connection. A temporary Go test overlay blocked the server's close reply and confirmed cancellation returned after 1.00 s under `-race`. The build, both vet modes, full uncached tests and short race suite passed on macOS arm64 with Go 1.27.3. Local lint was unavailable (`golangci-lint` missing).
+
+PR #106 follow-up (2026-12-25). CI flagged the discarded wait error with `errcheck` and the explicit blank assignment with Staticcheck S1005. The goroutine now stores the result before closing a signal channel. Normal completion reads that result and cancellation returns the context error. No lint suppression or ADR change was needed.
+
+After rebasing onto PR #107 (`48681e0`), the build, both vet modes, full tests, short race suite, 25 race-enabled cancellation runs, stalled-peer overlay and formatting passed. Local lint remains unavailable.
