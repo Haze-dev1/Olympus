@@ -74,8 +74,11 @@ The missing-platforms warning now has an actionable remedy: `olym update` fetche
 
 - Public ports are checked, but public-port builds are still rejected by the
   evaluator, so that path cannot reach `apply` yet.
-- Memory is compared per tool against `MemTotal`, not summed or against
-  currently available memory.
+- Memory is compared against `MemTotal`, not currently available memory. Since
+  issue #89 (2026-12-25, [ADR 0066](../../ADR.md#0066-harden-init-writes-gc-lifecycle-secret-mappings-preflight-and-recipe-defaults)),
+  `Preflight` checks both per-tool `min_ram` and the combined sum across all
+  tools (emitting a combined RAM warning when 2+ tools exceed `MemTotal`).
+  Verified offline with `TestPreflightWarnsForCombinedLowMemory` under `-race`.
 - Missing `ss` or Docker degrades the port check to a warning; a hand-edited lock
   can claim platforms the image does not have, and the pull remains the real
   check.

@@ -6,7 +6,7 @@ services:
     build:
       args:
         BASE_IMAGE: node:22-bookworm-slim@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-      context: /var/lib/olympus/store/sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825/files/root/.olympus-build
+      context: /var/lib/olympus/store/sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236/files/root/.olympus-build
       dockerfile: Dockerfile
     command:
     - sleep
@@ -25,36 +25,38 @@ services:
     networks:
     - pi
     restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: pi_home
       target: /root
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825/files/root/.olympus-build/Dockerfile
+      source: /var/lib/olympus/store/sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236/files/root/.olympus-build/Dockerfile
       target: /root/.olympus-build/Dockerfile
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825/files/root/.olympus-build/package-lock.json
+      source: /var/lib/olympus/store/sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236/files/root/.olympus-build/package-lock.json
       target: /root/.olympus-build/package-lock.json
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825/files/root/.olympus-build/package.json
+      source: /var/lib/olympus/store/sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236/files/root/.olympus-build/package.json
       target: /root/.olympus-build/package.json
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825/files/root/.pi/agent/skills/deploy-checklist/SKILL.md
+      source: /var/lib/olympus/store/sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236/files/root/.pi/agent/skills/deploy-checklist/SKILL.md
       target: /root/.pi/agent/skills/deploy-checklist/SKILL.md
       type: bind
   pi-init:
     build:
       args:
         BASE_IMAGE: node:22-bookworm-slim@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-      context: /var/lib/olympus/store/sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825/files/root/.olympus-build
+      context: /var/lib/olympus/store/sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236/files/root/.olympus-build
       dockerfile: Dockerfile
     entrypoint:
     - /bin/sh
     - -c
-    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\ncheck_path '/root' '/root/.pi/agent/mcp.json'\nmkdir -p '/root/.pi/agent' && cp '/olympus-init/0' '/root/.pi/agent/mcp.json' || exit 1\n"
+    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\natomic_copy() {\n vol=\"$$1\"\n src=\"$$2\"\n dst=\"$$3\"\n check_path \"$$vol\" \"$$dst\"\n dir=$${dst%/*}\n base=$${dst##*/}\n tmp=\"$$dir/.olympus-tmp-$$base\"\n check_path \"$$vol\" \"$$tmp\"\n [ ! -d \"$$dst\" ] || exit 1\n [ ! -d \"$$tmp\" ] || exit 1\n mkdir -p \"$$dir\"\n if cp \"$$src\" \"$$tmp\" && mv -f \"$$tmp\" \"$$dst\"; then\n  return 0\n fi\n rm -f -- \"$$tmp\"\n exit 1\n}\natomic_copy '/root' '/olympus-init/0' '/root/.pi/agent/mcp.json'\n"
     image: olympus/pi:sha256-57ff01a3bd3c
     labels:
       org.olympus.role: init
@@ -62,12 +64,14 @@ services:
     networks:
     - pi
     restart: "no"
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: pi_home
       target: /root
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825/files/root/.pi/agent/mcp.json
+      source: /var/lib/olympus/store/sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236/files/root/.pi/agent/mcp.json
       target: /olympus-init/0
       type: bind
 volumes:

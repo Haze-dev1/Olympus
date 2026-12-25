@@ -8,6 +8,8 @@ volumes:
 env:
   GOOSE_PROVIDER: openai
 command: [sleep, infinity]
+runtime:
+  no_new_privileges: true
 build:
   src: Dockerfile
   dst: /root/.olympus-build/Dockerfile

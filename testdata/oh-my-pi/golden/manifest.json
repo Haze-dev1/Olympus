@@ -1,7 +1,7 @@
 {
-  "id": "sha256-7ce6090eff62fa877d65ffb417d28db4d9fd8d82615992655eb127f5776b62fa",
+  "id": "sha256-4a1ebd0c7c2e6245d82c47985568bdfd7ed2f1b477449e002b45b2f4e7a3284c",
   "inputs": {
-    "recipes": "sha256-59bdcf9a0a0b0fbef1c9146f3b33a212a45aaaf9e3d68f3f3ca03f58b24749c0"
+    "recipes": "sha256-9e378f03e6952ad379e80d480035885ce931a48badeed8d656588625e10c2baa"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -12,7 +12,7 @@
         "/root/.omp/agent/mcp.json": "sha256-c4362a0cb05e59311e86eac62c4d1e7995628359412052051c0dce81d18f55ca",
         "/root/.omp/agent/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-1886f518165498f3696f86a3e76cc9a1482dc60de6fbf0d27a69eff3921e1a6d",
+      "hash": "sha256-4ed755b5a564c61aa8f552b908a89390721c011f4d7e34bc9d09d05324318cd1",
       "health": {
         "command": [
           "omp",
@@ -21,6 +21,10 @@
         "timeout": "60s"
       },
       "image": "olympus/oh-my-pi:sha256-cd85b63ddc15",
+      "secret_envs": {
+        "github-token": "GITHUB_TOKEN",
+        "model-key": "ANTHROPIC_API_KEY"
+      },
       "secrets": [
         "github-token",
         "model-key"

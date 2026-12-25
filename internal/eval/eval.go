@@ -258,6 +258,7 @@ func Build(in Inputs) (*generation.Generation, error) {
 			service.Volumes = append(service.Volumes, Mount{Type: "volume", Source: source, Target: r.Volumes[volume]})
 		}
 		secretNames := []string{}
+		secretEnvs := map[string]string{}
 		runtimeVars := map[string]string{}
 		for _, secret := range schema.Keys(entry.Secrets) {
 			decl, ok := r.Secrets[secret]
@@ -273,6 +274,9 @@ func Build(in Inputs) (*generation.Generation, error) {
 			}
 			runtimeVars[vars[0]] = decl.Env
 			secretNames = append(secretNames, secret)
+			if decl.Env != "" {
+				secretEnvs[secret] = decl.Env
+			}
 		}
 		if len(secretNames) > 0 {
 			service.EnvFile = []string{"/var/lib/olympus/secrets/" + name + "/environment"}
@@ -429,6 +433,13 @@ func Build(in Inputs) (*generation.Generation, error) {
 					return nil, fmt.Errorf("%s: channel %s: each allow and role entry must name one user or role", name, channel)
 				}
 			}
+			if channel == "telegram" {
+				for _, id := range c.Allow {
+					if !stack.ValidTelegramUserID(id) {
+						return nil, fmt.Errorf("%s: channel telegram: allow entry must be a numeric user ID", name)
+					}
+				}
+			}
 			service.Environment[allowEnv] = strings.Join(c.Allow, ",")
 			if len(c.Roles) > 0 {
 				rolesEnv := support.Env["roles"]
@@ -536,6 +547,9 @@ func Build(in Inputs) (*generation.Generation, error) {
 			}
 		}
 		tool := generation.Tool{Image: service.Image, Files: map[string]string{}, Secrets: secretNames, PostInstall: r.Hooks.PostInstall}
+		if len(secretEnvs) > 0 {
+			tool.SecretEnvs = secretEnvs
+		}
 		if r.Health.HTTP != nil || len(r.Health.Command) > 0 {
 			tool.Health = &generation.Health{Command: r.Health.Command, Timeout: r.Health.Timeout}
 			if r.Health.HTTP != nil {
@@ -620,7 +634,7 @@ func Build(in Inputs) (*generation.Generation, error) {
 				}
 			}
 			var script strings.Builder
-			script.WriteString("set -eu\n" + checkPathScript + prune)
+			script.WriteString("set -eu\n" + checkPathScript + atomicCopyScript + prune)
 			for i, dst := range copies {
 				source := ""
 				for j := 0; j < len(service.Volumes); j++ {
@@ -642,12 +656,7 @@ func Build(in Inputs) (*generation.Generation, error) {
 				if !recipe.ShellSafe(dst) {
 					return nil, fmt.Errorf("%s: writable path is not shell-safe", name)
 				}
-				fmt.Fprintf(&script, "check_path '%s' '%s'\n", volRoot, dst)
-				if prune != "" && dst == path.Join(r.Supports.Skills.Dir, skillLedger) {
-					fmt.Fprintf(&script, "check_path '%s' '%s.next'\nmkdir -p '%s' && cp '%s' '%s.next' && mv -f '%s.next' '%s'%s\n", volRoot, dst, path.Dir(dst), staging, dst, dst, dst, copyFailure)
-				} else {
-					fmt.Fprintf(&script, "mkdir -p '%s' && cp '%s' '%s'%s\n", path.Dir(dst), staging, dst, copyFailure)
-				}
+				fmt.Fprintf(&script, "atomic_copy '%s' '%s' '%s'\n", volRoot, staging, dst)
 			}
 			init.Entrypoint = []string{"/bin/sh", "-c", script.String()}
 			compose.Services[initName] = init
@@ -968,6 +977,9 @@ func setKey(doc map[string]any, key string, value any) error {
 func Image(base, tag string) (string, error) {
 	if tag == "" {
 		return base, nil
+	}
+	if !stack.ValidImageTag(tag) {
+		return "", fmt.Errorf("invalid image_tag %q", tag)
 	}
 	if strings.Contains(base, "@") {
 		return "", fmt.Errorf("cannot override tag of digest image")

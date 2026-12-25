@@ -6,7 +6,7 @@ services:
     build:
       args:
         BASE_IMAGE: node:22-bookworm-slim@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-      context: /var/lib/olympus/store/sha256-d1a99814cef9a6bbb102a9c4b641b23ef84c452242ed787c6d4ee512285b2200/files/root/.olympus-build
+      context: /var/lib/olympus/store/sha256-a63f3a6afbcbb4e5e495e1248bbc8d1d8c805f8e0232967c75009499f2622b65/files/root/.olympus-build
       dockerfile: Dockerfile
     command:
     - sleep
@@ -21,28 +21,30 @@ services:
     networks:
     - claude
     restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: claude_home
       target: /root
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-d1a99814cef9a6bbb102a9c4b641b23ef84c452242ed787c6d4ee512285b2200/files/root/.claude/skills/deploy-checklist/SKILL.md
+      source: /var/lib/olympus/store/sha256-a63f3a6afbcbb4e5e495e1248bbc8d1d8c805f8e0232967c75009499f2622b65/files/root/.claude/skills/deploy-checklist/SKILL.md
       target: /root/.claude/skills/deploy-checklist/SKILL.md
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-d1a99814cef9a6bbb102a9c4b641b23ef84c452242ed787c6d4ee512285b2200/files/root/.mcp.json
+      source: /var/lib/olympus/store/sha256-a63f3a6afbcbb4e5e495e1248bbc8d1d8c805f8e0232967c75009499f2622b65/files/root/.mcp.json
       target: /root/.mcp.json
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-d1a99814cef9a6bbb102a9c4b641b23ef84c452242ed787c6d4ee512285b2200/files/root/.olympus-build/Dockerfile
+      source: /var/lib/olympus/store/sha256-a63f3a6afbcbb4e5e495e1248bbc8d1d8c805f8e0232967c75009499f2622b65/files/root/.olympus-build/Dockerfile
       target: /root/.olympus-build/Dockerfile
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-d1a99814cef9a6bbb102a9c4b641b23ef84c452242ed787c6d4ee512285b2200/files/root/.olympus-build/package-lock.json
+      source: /var/lib/olympus/store/sha256-a63f3a6afbcbb4e5e495e1248bbc8d1d8c805f8e0232967c75009499f2622b65/files/root/.olympus-build/package-lock.json
       target: /root/.olympus-build/package-lock.json
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-d1a99814cef9a6bbb102a9c4b641b23ef84c452242ed787c6d4ee512285b2200/files/root/.olympus-build/package.json
+      source: /var/lib/olympus/store/sha256-a63f3a6afbcbb4e5e495e1248bbc8d1d8c805f8e0232967c75009499f2622b65/files/root/.olympus-build/package.json
       target: /root/.olympus-build/package.json
       type: bind
 volumes:

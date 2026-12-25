@@ -19,11 +19,13 @@
       "properties": {
         "host": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:][A-Za-z0-9.:%-]{0,252}$"
         },
         "user": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9._-]{0,31}$"
         },
         "port": {
           "type": "integer",
@@ -116,7 +118,8 @@
           },
           "image_tag": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
           },
           "mcps": {
             "type": "array",
@@ -222,7 +225,8 @@
           },
           "image_tag": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
           },
           "mcps": {
             "type": "array",

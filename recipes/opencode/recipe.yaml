@@ -13,6 +13,8 @@ command:
   - --port
   - "4096"
 ports: [4096]
+runtime:
+  no_new_privileges: true
 health:
   http:
     port: 4096

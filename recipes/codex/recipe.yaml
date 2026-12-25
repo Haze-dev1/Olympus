@@ -8,6 +8,8 @@ volumes:
 env:
   CODEX_HOME: /root/.codex
 command: [sleep, infinity]
+runtime:
+  no_new_privileges: true
 build:
   src: Dockerfile
   dst: /root/.olympus-build/Dockerfile

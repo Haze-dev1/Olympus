@@ -46,6 +46,9 @@ func TestGoldenAndPurity(t *testing.T) {
 		t.Fatal("builds differ")
 	}
 	if *updateGolden {
+		if e := os.RemoveAll("../../testdata/golden"); e != nil {
+			t.Fatal(e)
+		}
 		for p, b := range g.Files {
 			target := filepath.Join("../../testdata/golden", p)
 			if e := os.MkdirAll(filepath.Dir(target), 0700); e != nil {
@@ -151,6 +154,9 @@ func openbot(t *testing.T) *generation.Generation {
 func TestOpenBotGolden(t *testing.T) {
 	g := openbot(t)
 	if *updateGolden {
+		if e := os.RemoveAll("../../testdata/golden-openbot"); e != nil {
+			t.Fatal(e)
+		}
 		for p, b := range g.Files {
 			target := filepath.Join("../../testdata/golden-openbot", p)
 			if e := os.MkdirAll(filepath.Dir(target), 0700); e != nil {
@@ -275,7 +281,7 @@ func TestRenderingFailuresAndWarnings(t *testing.T) {
 		}, "allow-list"},
 		{"unsupported channel", func(in Inputs) {
 			v := in.Stack.Agents["research"]
-			v.Channels = map[string]stack.Channel{"telegram": {Token: "${TG}", Allow: []string{"owner"}}}
+			v.Channels = map[string]stack.Channel{"telegram": {Token: "${TG}", Allow: []string{"123456789"}}}
 			in.Stack.Agents["research"] = v
 		}, "not supported"},
 		{"missing channel allow mapping", func(in Inputs) {
@@ -283,9 +289,19 @@ func TestRenderingFailuresAndWarnings(t *testing.T) {
 			in.Recipes["observatory"].Secrets["tg"] = recipe.Secret{Env: "TELEGRAM_TOKEN"}
 			v := in.Stack.Agents["research"]
 			v.Secrets["tg"] = "${TG}"
-			v.Channels = map[string]stack.Channel{"telegram": {Token: "${TG}", Allow: []string{"owner"}}}
+			v.Channels = map[string]stack.Channel{"telegram": {Token: "${TG}", Allow: []string{"123456789"}}}
 			in.Stack.Agents["research"] = v
 		}, "allow environment variable"},
+		{"non-numeric telegram allow", func(in Inputs) {
+			in.Recipes["observatory"].Supports.Channels = map[string]recipe.Channel{
+				"telegram": {Env: map[string]string{"token": "TELEGRAM_TOKEN", "allow": "TELEGRAM_ALLOW"}},
+			}
+			in.Recipes["observatory"].Secrets["tg"] = recipe.Secret{Env: "TELEGRAM_TOKEN"}
+			v := in.Stack.Agents["research"]
+			v.Secrets["tg"] = "${TG}"
+			v.Channels = map[string]stack.Channel{"telegram": {Token: "${TG}", Allow: []string{"@alice"}}}
+			in.Stack.Agents["research"] = v
+		}, "numeric user ID"},
 		{"unsupported channel roles", func(in Inputs) {
 			in.Recipes["observatory"].Supports.Channels = map[string]recipe.Channel{
 				"telegram": {Env: map[string]string{"token": "TELEGRAM_TOKEN", "allow": "TELEGRAM_ALLOW"}},
@@ -293,7 +309,7 @@ func TestRenderingFailuresAndWarnings(t *testing.T) {
 			in.Recipes["observatory"].Secrets["tg"] = recipe.Secret{Env: "TELEGRAM_TOKEN"}
 			v := in.Stack.Agents["research"]
 			v.Secrets["tg"] = "${TG}"
-			v.Channels = map[string]stack.Channel{"telegram": {Token: "${TG}", Allow: []string{"owner"}, Roles: []string{"admin"}}}
+			v.Channels = map[string]stack.Channel{"telegram": {Token: "${TG}", Allow: []string{"123456789"}, Roles: []string{"admin"}}}
 			in.Stack.Agents["research"] = v
 		}, "does not support roles"},
 	}
@@ -512,5 +528,43 @@ func TestPostInstallManifest(t *testing.T) {
 	got := manifest.Tools["research"].PostInstall
 	if want := []string{"observatory", "initialize"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("post-install args got %q, want %q", got, want)
+	}
+}
+
+func TestImageTagValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		base    string
+		tag     string
+		want    string
+		wantErr bool
+	}{
+		{name: "empty preserves base", base: "repo/tool:1.0", tag: "", want: "repo/tool:1.0"},
+		{name: "valid semver tag", base: "repo/tool:1.0", tag: "v2.3.4-alpine", want: "repo/tool:v2.3.4-alpine"},
+		{name: "digest base rejected", base: "repo/tool@sha256:abc", tag: "1.0", wantErr: true},
+		{name: "leading dash", base: "repo/tool:1.0", tag: "-flag", wantErr: true},
+		{name: "leading dot", base: "repo/tool:1.0", tag: ".hidden", wantErr: true},
+		{name: "path traversal", base: "repo/tool:1.0", tag: "../escape", wantErr: true},
+		{name: "digest injection", base: "repo/tool:1.0", tag: "1.0@sha256:deadbeef", wantErr: true},
+		{name: "colon injection", base: "repo/tool:1.0", tag: "1.0:extra", wantErr: true},
+		{name: "whitespace", base: "repo/tool:1.0", tag: "1.0 latest", wantErr: true},
+		{name: "control char", base: "repo/tool:1.0", tag: "1.0\nlatest", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Image(tc.base, tc.tag)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Image(%q, %q) = %q, want error", tc.base, tc.tag, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Image(%q, %q) unexpected error: %v", tc.base, tc.tag, err)
+			}
+			if got != tc.want {
+				t.Fatalf("Image(%q, %q) = %q, want %q", tc.base, tc.tag, got, tc.want)
+			}
+		})
 	}
 }

@@ -6,7 +6,7 @@ services:
     build:
       args:
         BASE_IMAGE: paulgauthier/aider:v0.86.2@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-      context: /var/lib/olympus/store/sha256-dae15cdb2e171f3f3906dbb9e392607757ca036de3b27b8685ca565b22a42c80/files/app/.olympus-build
+      context: /var/lib/olympus/store/sha256-c547e2ace7333325161a0d0becb9d77053f35725c0cf6b0eb3f2212f3512e65a/files/app/.olympus-build
       dockerfile: Dockerfile
     command:
     - sleep
@@ -19,12 +19,14 @@ services:
     networks:
     - aider
     restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: aider_app
       target: /app
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-dae15cdb2e171f3f3906dbb9e392607757ca036de3b27b8685ca565b22a42c80/files/app/.olympus-build/Dockerfile
+      source: /var/lib/olympus/store/sha256-c547e2ace7333325161a0d0becb9d77053f35725c0cf6b0eb3f2212f3512e65a/files/app/.olympus-build/Dockerfile
       target: /app/.olympus-build/Dockerfile
       type: bind
 volumes:

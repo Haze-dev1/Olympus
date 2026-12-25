@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -535,7 +536,7 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("%w: %s is the first generation", ErrNoPrevious, cur.id)
 	}
-	if err := a.compatibleSecrets(prev); err != nil {
+	if err := a.compatibleSecrets(cur, prev); err != nil {
 		return err
 	}
 	a.logf("rolling back from %s to %s", cur.id, prev.id)
@@ -742,13 +743,15 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 }
 
 // compatibleSecrets refuses a rollback that would hand an older generation a
-// secret it never declared, or start it without one it needs. Values are not
-// archived, so only an apply of the matching stack can change the set.
-func (a *Activator) compatibleSecrets(t target) error {
-	if err := a.checkFiles(t); err != nil {
+// secret or environment variable mapping it never declared, or start it without
+// one it needs. Values are not archived, so only an apply of the matching stack
+// can change the set or mapping. Older manifests that lack SecretEnvs fall back
+// to checking secret names only.
+func (a *Activator) compatibleSecrets(cur, prev target) error {
+	if err := a.checkFiles(prev); err != nil {
 		return err
 	}
-	for _, tool := range schema.Keys(t.manifest.Tools) {
+	for _, tool := range schema.Keys(prev.manifest.Tools) {
 		var installed []string
 		entries, err := os.ReadDir(a.secretsDir(tool))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -759,12 +762,68 @@ func (a *Activator) compatibleSecrets(t target) error {
 				installed = append(installed, name)
 			}
 		}
-		want := slices.Sorted(slices.Values(t.manifest.Tools[tool].Secrets))
+		prevTool := prev.manifest.Tools[tool]
+		want := slices.Sorted(slices.Values(prevTool.Secrets))
 		if !slices.Equal(want, installed) {
 			return fmt.Errorf("%w: %s declares different secrets in the previous generation; apply the older stack file instead", ErrNoPrevious, tool)
 		}
+		if len(prevTool.SecretEnvs) == 0 {
+			continue
+		}
+		if curTool, ok := cur.manifest.Tools[tool]; ok && len(curTool.SecretEnvs) > 0 && !maps.Equal(curTool.SecretEnvs, prevTool.SecretEnvs) {
+			return fmt.Errorf("%w: %s declares different secret environment mappings in the previous generation; apply the older stack file instead", ErrNoPrevious, tool)
+		}
+		installedEnvs, err := readEnvironmentNames(filepath.Join(a.secretsDir(tool), "environment"))
+		if err != nil {
+			return fmt.Errorf("activate: read the secret environment of %s: %w", tool, err)
+		}
+		if !slices.Equal(uniqueSortedValues(prevTool.SecretEnvs), installedEnvs) {
+			return fmt.Errorf("%w: %s declares different secret environment mappings in the previous generation; apply the older stack file instead", ErrNoPrevious, tool)
+		}
 	}
 	return nil
+}
+
+// readEnvironmentNames extracts only the sorted variable names from a tool's
+// environment file; values are never retained or logged (A1).
+func readEnvironmentNames(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var names []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		name, _, ok := strings.Cut(line, "=")
+		if !ok || !envNamePattern.MatchString(name) {
+			return nil, errors.New("malformed environment file")
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func uniqueSortedValues(m map[string]string) []string {
+	seen := make(map[string]bool, len(m))
+	out := make([]string, 0, len(m))
+	for _, v := range m {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // restoredTools lists the tools the previous generation declares whose secrets
@@ -924,9 +983,16 @@ func (a *Activator) load(id string) (target, error) {
 				return target{}, fmt.Errorf("activate: tool %s has an invalid post-install argument", tool)
 			}
 		}
+		declaredSecrets := make(map[string]bool, len(declared.Secrets))
 		for _, name := range declared.Secrets {
 			if !safeName(name) {
 				return target{}, fmt.Errorf("activate: tool %s declares the secret name %q", tool, name)
+			}
+			declaredSecrets[name] = true
+		}
+		for name, env := range declared.SecretEnvs {
+			if !declaredSecrets[name] || !envNamePattern.MatchString(env) {
+				return target{}, fmt.Errorf("activate: tool %s has an invalid secret environment mapping for %q", tool, name)
 			}
 		}
 	}
@@ -1166,6 +1232,17 @@ func (a *Activator) installSecrets(t target) (_ *secretsBackup, result error) {
 			content[name] = []byte(ts.Secrets[name])
 		}
 		if len(ts.Environment) > 0 {
+			if len(declaredTool.SecretEnvs) > 0 {
+				allowedEnvs := make(map[string]bool, len(declaredTool.SecretEnvs))
+				for _, envName := range declaredTool.SecretEnvs {
+					allowedEnvs[envName] = true
+				}
+				for _, envName := range schema.Keys(ts.Environment) {
+					if !allowedEnvs[envName] {
+						return nil, fmt.Errorf("activate: tool %q does not declare the secret environment %q", tool, envName)
+					}
+				}
+			}
 			env, err := environmentFile(ts.Environment)
 			if err != nil {
 				return nil, fmt.Errorf("activate: tool %s: %w", tool, err)

@@ -11,18 +11,25 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Haze-dev1/Olympus/internal/stack"
 )
+
+type imagePruner interface {
+	PruneImages(ctx context.Context, keep map[string]bool) ([]string, error)
+}
 
 // GCResult reports what a collection removed.
 type GCResult struct {
 	Generations []int    // numbers whose links were removed
-	Entries     []string // store entries that were removed
+	Entries     []string // store, secret, log, binary and built-image entries that were removed
 	Freed       int64    // bytes freed
 }
 
 // GC keeps the newest keep generations plus the current one and deletes only
-// the store entries no kept generation references (TRD 8.6). Volumes and
-// secrets are never touched.
+// unreferenced store entries, removed-tool secret directories, old activator
+// logs, old activator binaries, and unused Olympus-built images (TRD 8.6, A11).
+// Volumes are never touched.
 func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 	var result GCResult
 	if keep < 1 {
@@ -60,10 +67,13 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 		}
 	}
 
-	// Everything the kept generations still need: their own store entry and
-	// every store path their Compose file points at.
+	// Everything the kept generations still need: their own store entry,
+	// every store path their Compose file points at, their tool secrets,
+	// activator binary, and any locally built Olympus images.
 	referenced := make(map[string]bool)
 	binaries := map[string]bool{}
+	keptTools := map[string]bool{}
+	keptImages := map[string]bool{}
 	for _, n := range numbers {
 		if !kept[n] {
 			continue
@@ -80,12 +90,16 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 			return result, fmt.Errorf("activate: invalid kept generation, refusing to collect: %w", err)
 		}
 		binaries["olym-"+t.manifest.Olym] = true
-		for _, tool := range t.manifest.Tools {
+		for toolName, tool := range t.manifest.Tools {
 			if !idPattern.MatchString(tool.Hash) {
 				return result, fmt.Errorf("activate: invalid tool hash, refusing to collect")
 			}
+			keptTools[toolName] = true
 			if len(tool.Files) > 0 {
 				referenced[tool.Hash] = true
+			}
+			if builtImagePattern.MatchString(tool.Image) {
+				keptImages[tool.Image] = true
 			}
 		}
 		compose, err := os.ReadFile(filepath.Join(dst, "compose.yaml"))
@@ -101,6 +115,7 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 	// other unreferenced entry may belong to an apply that has uploaded but not
 	// yet taken the lock, so it gets a grace period.
 	retired := map[string]bool{}
+	retiredTools := map[string]bool{}
 	for _, n := range numbers {
 		if kept[n] {
 			continue
@@ -110,8 +125,9 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 			continue // unreadable old generations fall back to the grace period
 		}
 		retired["gen-"+t.id] = true
-		for _, tool := range t.manifest.Tools {
+		for toolName, tool := range t.manifest.Tools {
 			retired[tool.Hash] = true
+			retiredTools[toolName] = true
 		}
 	}
 	// A generation uploaded within the grace period may reuse a retired
@@ -123,12 +139,32 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 		}
 		if t, err := a.load(id); err == nil {
 			referenced[entry.Name()] = true
-			for _, tool := range t.manifest.Tools {
+			for toolName, tool := range t.manifest.Tools {
 				referenced[tool.Hash] = true
+				keptTools[toolName] = true
+				if builtImagePattern.MatchString(tool.Image) {
+					keptImages[tool.Image] = true
+				}
 			}
 		}
 	}
 	a.sweepPayloads()
+
+	// Unlink retired generation symlinks before deleting store entries so a
+	// crash midway never leaves a dangling generations/<n> link.
+	for _, n := range numbers {
+		if kept[n] {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		if err := os.Remove(filepath.Join(a.generationsDir(), strconv.Itoa(n))); err != nil {
+			return result, fmt.Errorf("activate: delete generations/%d: %w", n, err)
+		}
+		a.logf("deleted generations/%d", n)
+		result.Generations = append(result.Generations, n)
+	}
 
 	entries, err := os.ReadDir(filepath.Join(a.root(), "store"))
 	if err != nil {
@@ -154,19 +190,14 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 		result.Entries = append(result.Entries, entry.Name())
 		result.Freed += size
 	}
-	for _, n := range numbers {
-		if kept[n] {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		if err := os.Remove(filepath.Join(a.generationsDir(), strconv.Itoa(n))); err != nil {
-			return result, fmt.Errorf("activate: delete generations/%d: %w", n, err)
-		}
-		a.logf("deleted generations/%d", n)
-		result.Generations = append(result.Generations, n)
+
+	if err := a.pruneSecrets(ctx, keptTools, retiredTools, &result); err != nil {
+		return result, err
 	}
+	if err := a.pruneLogs(ctx, &result); err != nil {
+		return result, err
+	}
+
 	binDir := filepath.Join(a.root(), "bin")
 	bins, e := os.ReadDir(binDir)
 	if e != nil && !os.IsNotExist(e) {
@@ -192,13 +223,120 @@ func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
 		result.Entries = append(result.Entries, "bin/"+entry.Name())
 		result.Freed += size
 	}
+
+	if pruner, ok := a.Runner.(imagePruner); ok {
+		removed, err := pruner.PruneImages(ctx, keptImages)
+		if err != nil {
+			a.logf("pruning unused built images failed: %v", err)
+		}
+		for _, ref := range removed {
+			a.logf("deleted image %s", ref)
+			result.Entries = append(result.Entries, "image/"+ref)
+		}
+	}
+
 	sort.Ints(result.Generations)
 	sort.Strings(result.Entries)
 	return result, nil
 }
 
+// pruneSecrets removes secret directories for tools no longer referenced by any
+// kept generation (A11: strictly confined to <root>/secrets/<tool>).
+func (a *Activator) pruneSecrets(ctx context.Context, keptTools, retiredTools map[string]bool, result *GCResult) error {
+	secretsRoot := filepath.Join(a.root(), "secrets")
+	entries, err := os.ReadDir(secretsRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("activate: read secrets: %w", err)
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := entry.Name()
+		// ReadDir uses Lstat, so entry.IsDir() is false for symlinks.
+		if !entry.IsDir() || !stack.ValidName(name) || keptTools[name] {
+			continue
+		}
+		p := filepath.Join(secretsRoot, name)
+		if !retiredTools[name] && a.recent(p) {
+			continue
+		}
+		size := dirSize(p)
+		if err := os.RemoveAll(p); err != nil {
+			return fmt.Errorf("activate: delete secrets/%s: %w", name, err)
+		}
+		a.logf("deleted secrets/%s (%d bytes)", name, size)
+		result.Entries = append(result.Entries, "secrets/"+name)
+		result.Freed += size
+	}
+	return nil
+}
+
+const (
+	// maxKeptLogs caps the number of historical activator logs retained under <root>/log/.
+	maxKeptLogs = 50
+	// logRetention caps how long historical activator logs are retained.
+	logRetention = 30 * 24 * time.Hour
+)
+
+// pruneLogs removes old activator logs under <root>/log/ while always keeping
+// the active log, recent logs, and up to maxKeptLogs within logRetention.
+func (a *Activator) pruneLogs(ctx context.Context, result *GCResult) error {
+	logDir := filepath.Join(a.root(), "log")
+	entries, err := os.ReadDir(logDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("activate: read log: %w", err)
+	}
+	active := a.currentLogName()
+	var logs []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".log") || name == active {
+			continue
+		}
+		logs = append(logs, name)
+	}
+	// Timestamp-prefixed names sort newest first in reverse order.
+	sort.Sort(sort.Reverse(sort.StringSlice(logs)))
+	now := a.clock().Now()
+	for i, name := range logs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p := filepath.Join(logDir, name)
+		if a.recent(p) {
+			continue
+		}
+		info, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		if i < maxKeptLogs && now.Sub(info.ModTime()) <= logRetention {
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			return fmt.Errorf("activate: delete log/%s: %w", name, err)
+		}
+		a.logf("deleted log/%s (%d bytes)", name, info.Size())
+		result.Entries = append(result.Entries, "log/"+name)
+		result.Freed += info.Size()
+	}
+	return nil
+}
+
 // uploadGrace is how long an upload may sit before the lock is taken.
-const uploadGrace = time.Hour
+// clockSkewGrace tolerates a small backward clock step (for example NTP) so
+// brand-new uploads are not treated as stale, while still bounding far-future mtimes.
+const (
+	uploadGrace    = time.Hour
+	clockSkewGrace = 15 * time.Minute
+)
 
 func (a *Activator) recent(path string) bool {
 	info, err := os.Lstat(path)
@@ -206,7 +344,7 @@ func (a *Activator) recent(path string) bool {
 		return false
 	}
 	age := a.clock().Now().Sub(info.ModTime())
-	return age >= 0 && age < uploadGrace
+	return age >= -clockSkewGrace && age < uploadGrace
 }
 
 // sweepPayloads removes secret payloads abandoned by a dropped connection.

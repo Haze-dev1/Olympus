@@ -10,6 +10,7 @@ import (
 // logFile is one operation's log: <root>/log/<timestamp>-<command>.log (mode
 // 0600, TRD 7.1), mirrored to the caller's writer when there is one.
 type logFile struct {
+	name string
 	file *os.File
 	out  io.Writer
 }
@@ -22,7 +23,7 @@ func (a *Activator) beginLog(command string) (func(), error) {
 		return nil, fmt.Errorf("activate: open log: %w", err)
 	}
 	a.mu.Lock()
-	a.lg = &logFile{file: f, out: a.Log}
+	a.lg = &logFile{name: name, file: f, out: a.Log}
 	a.mu.Unlock()
 	return func() {
 		a.mu.Lock()
@@ -30,6 +31,16 @@ func (a *Activator) beginLog(command string) (func(), error) {
 		a.mu.Unlock()
 		f.Close()
 	}, nil
+}
+
+// currentLogName returns the basename of the currently open operation log, or empty.
+func (a *Activator) currentLogName() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lg == nil {
+		return ""
+	}
+	return a.lg.name
 }
 
 // logf writes one line to the operation's log. It never formats secret values:

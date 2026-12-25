@@ -290,6 +290,24 @@ func TestRunQuotesArgumentsAndSendsStdin(t *testing.T) {
 	}
 }
 
+func TestKnownAlgorithmsSkipsUnparseableLines(t *testing.T) {
+	hostKey := newSigner(t)
+	addr := "127.0.0.1:2222"
+	validLine := knownhosts.Line([]string{addr}, hostKey.PublicKey())
+	known := knownHostsFile(t,
+		"# comment line",
+		"",
+		"not a valid known_hosts entry",
+		"example.test unsupported-key-type AAAA",
+		validLine,
+	)
+
+	got := knownAlgorithms(addr, known)
+	if len(got) != 1 || got[0] != ssh.KeyAlgoED25519 {
+		t.Fatalf("knownAlgorithms = %v, want [%s]", got, ssh.KeyAlgoED25519)
+	}
+}
+
 // --- test helpers: an in-process SSH server, keys and known_hosts files ---
 
 func dialTest(t *testing.T, cfg Config) (*Client, error) {

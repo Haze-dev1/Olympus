@@ -328,3 +328,121 @@ func TestCopiedSkillsPrunedUnderSymlinkedAncestor(t *testing.T) {
 		t.Fatalf("init wrote into symlinked target outside volume: %v %v", entries, err)
 	}
 }
+
+func TestInitAtomicCopyReplacesLiveFileAndRejectsHazards(t *testing.T) {
+	t.Run("atomic replacement preserves open fd and leaves no temp file", func(t *testing.T) {
+		tmp := t.TempDir()
+		vol := filepath.Join(tmp, "vol")
+		src := filepath.Join(tmp, "staging")
+		dst := filepath.Join(vol, "sub", "config.yaml")
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte("old-live-content\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(src, []byte("new-upgraded-content\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Hold an open file descriptor like a running container reading the old file.
+		openOld, err := os.Open(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer openOld.Close()
+
+		script := "set -eu\n" + checkPathScript + atomicCopyScript + "atomic_copy \"$1\" \"$2\" \"$3\"\n"
+		out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", script, "sh", vol, src, dst).CombinedOutput()
+		if err != nil {
+			t.Fatalf("atomic_copy failed: %v %s", err, out)
+		}
+		// New path has new content.
+		gotNew, err := os.ReadFile(dst)
+		if err != nil || string(gotNew) != "new-upgraded-content\n" {
+			t.Fatalf("dst = %q (%v), want new-upgraded-content", gotNew, err)
+		}
+		// Existing open fd still reads old inode content (rename replaced directory entry).
+		gotOld := make([]byte, 64)
+		n, err := openOld.Read(gotOld)
+		if err != nil || string(gotOld[:n]) != "old-live-content\n" {
+			t.Fatalf("open fd read %q (%v), want old-live-content (non-atomic overwrite)", gotOld[:n], err)
+		}
+		// No stray temp files left behind.
+		entries, err := os.ReadDir(filepath.Dir(dst))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "config.yaml" {
+			t.Fatalf("unexpected files in target dir: %v", entries)
+		}
+	})
+
+	t.Run("rejects symlink temp, directory targets, and cleans up on copy failure", func(t *testing.T) {
+		script := "set -eu\n" + checkPathScript + atomicCopyScript + "atomic_copy \"$1\" \"$2\" \"$3\"\n"
+		cases := []struct {
+			name  string
+			setup func(t *testing.T, vol, src, dst, outside string)
+		}{
+			{
+				name: "pre-planted symlink at temp path",
+				setup: func(t *testing.T, vol, src, dst, outside string) {
+					if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+						t.Fatal(err)
+					}
+					tmpSibling := filepath.Join(filepath.Dir(dst), ".olympus-tmp-"+filepath.Base(dst))
+					if err := os.Symlink(outside, tmpSibling); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+			{
+				name: "target is existing directory",
+				setup: func(t *testing.T, vol, src, dst, outside string) {
+					if err := os.MkdirAll(dst, 0700); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+			{
+				name: "temp path is existing directory",
+				setup: func(t *testing.T, vol, src, dst, outside string) {
+					tmpSibling := filepath.Join(filepath.Dir(dst), ".olympus-tmp-"+filepath.Base(dst))
+					if err := os.MkdirAll(tmpSibling, 0700); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+			{
+				name: "missing staging file leaves no temp artifact",
+				setup: func(t *testing.T, vol, src, dst, outside string) {
+					_ = os.Remove(src)
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				tmp := t.TempDir()
+				vol := filepath.Join(tmp, "vol")
+				src := filepath.Join(tmp, "staging")
+				dst := filepath.Join(vol, "config.yaml")
+				outside := filepath.Join(tmp, "outside")
+				if err := os.MkdirAll(vol, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(src, []byte("new"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(outside, []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				tc.setup(t, vol, src, dst, outside)
+				if out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", script, "sh", vol, src, dst).CombinedOutput(); err == nil {
+					t.Fatalf("expected atomic_copy to fail, got %s", out)
+				}
+				if b, err := os.ReadFile(outside); err != nil || string(b) != "keep" {
+					t.Fatalf("outside file modified: %q %v", b, err)
+				}
+			})
+		}
+	})
+}

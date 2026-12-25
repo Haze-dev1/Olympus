@@ -382,13 +382,12 @@ func knownAlgorithms(addr, file string) []string {
 	if err != nil {
 		return nil
 	}
-	algorithms := []string{}
-	for len(b) > 0 {
-		marker, _, key, _, rest, e := ssh.ParseKnownHosts(b)
+	var algorithms []string
+	for line := range bytes.SplitSeq(b, []byte("\n")) {
+		marker, _, key, _, _, e := ssh.ParseKnownHosts(line)
 		if e != nil {
-			break
+			continue
 		}
-		b = rest
 		if marker != "" || check(addr, remote, key) != nil {
 			continue
 		}

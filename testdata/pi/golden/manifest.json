@@ -1,7 +1,7 @@
 {
-  "id": "sha256-a5e35a9e3b9eca244eac3c3c33ac1086aa231bbb74f3b6d84f2cf3627d60e51c",
+  "id": "sha256-65fed189842d25de60e8876a49124aa43de0fc18ffe7c375fe61201995413dfa",
   "inputs": {
-    "recipes": "sha256-6436760e90b1b9f31eb1bb62f93ca8debac7b5e4b5ba478da6158eee1d302fa4"
+    "recipes": "sha256-9b0e383a16e6a99dad3601e99afa8e378c67759eeb5c8c6bf99fa733e1678680"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -13,7 +13,7 @@
         "/root/.pi/agent/mcp.json": "sha256-cb25d562f30323513dfad7dec91bba1a638dd9d286fcfbb609a29512f60c5775",
         "/root/.pi/agent/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825",
+      "hash": "sha256-3bebfbdb856273dfb133df4325a99199350abbcf2a27ed4ce6a5d52952d24236",
       "health": {
         "command": [
           "pi",
@@ -22,6 +22,10 @@
         "timeout": "60s"
       },
       "image": "olympus/pi:sha256-57ff01a3bd3c",
+      "secret_envs": {
+        "github-token": "GITHUB_TOKEN",
+        "model-key": "ANTHROPIC_API_KEY"
+      },
       "secrets": [
         "github-token",
         "model-key"

@@ -6,6 +6,8 @@ resources:
 volumes:
   app: /app
 command: [sleep, infinity]
+runtime:
+  no_new_privileges: true
 build:
   src: Dockerfile
   dst: /app/.olympus-build/Dockerfile

@@ -82,7 +82,7 @@
       "status": "done",
       "file": "features/activator.md",
       "updated": "2026-12-25",
-      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery prunes unconfirmed generation links, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Targeted activator and CLI tests and full offline validation pass; QEMU lab tests are delegated to the parent coordinator. Issue #88 builds missing images in one Compose call, makes health checks fail fast and probes status concurrently; lab run pending. Edge-case gaps closed on 2026-12-25: login warning in plan (ADR 0065), missing store entries named by rollback, kept volumes listed by destroy, disk-full reason reported; unit-tested, lab not run."
+      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery prunes unconfirmed generation links, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Issue #88 builds missing images in one Compose call, makes health checks fail fast and probes status concurrently. Edge-case gaps closed on 2026-12-25: login warning in plan (ADR 0065), missing store entries named by rollback, kept volumes listed by destroy, disk-full reason reported. Issue #89 (ADR 0066) hardened <tool>-init with atomic sibling writes, made GC unlink generation symlinks before store deletion, added 15-minute backward clock-skew grace in recent(), added GC pruning for removed-tool secrets, old logs, and unused olympus/* built images (A11), enforced SecretEnvs rollback compatibility, and added --remove-orphans to Recreate. Full offline unit and race validation passed on macOS; QEMU lab verification is delegated to the coordinator."
     },
     "recipe-format": {
       "status": "done",
@@ -111,8 +111,8 @@
     "recipe-catalog": {
       "status": "in_progress",
       "file": "features/recipe-catalog.md",
-      "updated": "2026-11-22",
-      "summary": "OLY-65 makes generated init fail on the first managed-file copy error. Recipes added with golden tests (TestRecipeGoldens / TestOpenBotGolden): OpenBot (OLY-56), Claude Code (OLY-19), Gemini CLI (OLY-20), Goose (OLY-23), Aider (OLY-24), OpenClaw (OLY-21), Pi (OLY-22) and Oh My Pi (OLY-22). Remote MCP renders per tool since OLY-57. Pi installs from a committed package-lock.json and Oh My Pi ships a checksum-verified binary from a fetch stage (ADR 0051). Goose, Aider and OpenClaw declare no MCP (format gap / no MCP client). Lab evidence: Pi (2026-11-21) and, from OLY-52 on 2026-11-22, Aider, Claude Code, Gemini CLI, OpenClaw and Oh My Pi. OLY-52 re-checked all remaining README claims against pinned sources, corrected false statements and kept only truly unverified live model/bot/browser/MCP connections. OLY-25: no Grok bot recipe; the catalog name has no clear referent (see Sources/landscape.md). OLY-66 disables npm lifecycle scripts in the claude-code, codex and gemini-cli builds; fresh single-tool lab applies with sentinel secrets passed for all three with pinned --version output, and TestLabRealStack passed with the new Codex build (ADR 0056). Pi now declares supports.mcps.sse: false so an explicit SSE entry fails evaluation instead of silently failing in the container (ADR 0059)."
+      "updated": "2026-12-25",
+      "summary": "OLY-65 makes generated init fail on the first managed-file copy error. Recipes added with golden tests (TestRecipeGoldens / TestOpenBotGolden): OpenBot (OLY-56), Claude Code (OLY-19), Gemini CLI (OLY-20), Goose (OLY-23), Aider (OLY-24), OpenClaw (OLY-21), Pi (OLY-22) and Oh My Pi (OLY-22). Remote MCP renders per tool since OLY-57. Pi installs from a committed package-lock.json and Oh My Pi ships a checksum-verified binary from a fetch stage (ADR 0051). Goose, Aider and OpenClaw declare no MCP (format gap / no MCP client). Lab evidence: Pi (2026-11-21) and, from OLY-52 on 2026-11-22, Aider, Claude Code, Gemini CLI, OpenClaw and Oh My Pi. OLY-52 re-checked all remaining README claims against pinned sources, corrected false statements and kept only truly unverified live model/bot/browser/MCP connections. OLY-25: no Grok bot recipe; the catalog name has no clear referent (see Sources/landscape.md). OLY-66 disables npm lifecycle scripts in the claude-code, codex and gemini-cli builds; fresh single-tool lab applies with sentinel secrets passed for all three with pinned --version output, and TestLabRealStack passed with the new Codex build (ADR 0056). Pi now declares supports.mcps.sse: false so an explicit SSE entry fails evaluation instead of silently failing in the container (ADR 0059). Issue #89 (ADR 0066) enabled runtime.no_new_privileges: true on all 11 recipes and tightened Hermes's health check to verify gateway status (offline goldens/tests verified; Omarchy QEMU lab confirmation pending)."
     },
     "test-lab": {
       "status": "done",
@@ -129,8 +129,8 @@
     "preflight": {
       "status": "done",
       "file": "features/preflight.md",
-      "updated": "2026-11-22",
-      "summary": "Read-only preflight in plan/apply: OS, arch vs locked image platforms, RAM, disk and occupied ports (ignoring the current olympus generation). Offline tests pass; OLY-70 fixed loopback conflict check (finding 4) with unit and live QEMU lab tests. Release-review finding 7: update now fetches and digest-verifies indices for digest-pinned images, so the missing-platforms warning is actionable (ADR 0061)."
+      "updated": "2026-12-25",
+      "summary": "Read-only preflight in plan/apply: OS, arch vs locked image platforms, RAM (per-tool and summed across multi-tool stacks since Issue #89 / ADR 0066), disk and occupied ports (ignoring the current olympus generation). Offline tests pass; OLY-70 fixed loopback conflict check (finding 4) with unit and live QEMU lab tests. Release-review finding 7: update now fetches and digest-verifies indices for digest-pinned images, so the missing-platforms warning is actionable (ADR 0061)."
     },
     "release-pipeline": {
       "status": "done",
@@ -211,6 +211,8 @@
     "ADR 0056 keep npm lifecycle scripts out of built images",
     "ADR 0059 let recipes reject MCP transports they cannot use",
     "ADR 0060 allow repeated argv entries",
-    "ADR 0061 resolve platforms for digest-pinned images on update"
+    "ADR 0061 resolve platforms for digest-pinned images on update",
+    "ADR 0065 treat API key secrets as the provider login",
+    "ADR 0066 harden init writes, GC lifecycle, secret mappings, preflight, and recipe defaults"
   ]
 }

@@ -82,27 +82,40 @@ type Step struct {
 	Stdin []byte
 }
 
+// DockerGPGFingerprint is the primary OpenPGP v4 fingerprint of Docker's
+// official Debian/Ubuntu apt repository signing key (Docker Release (CE deb)).
+const DockerGPGFingerprint = "9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+
+const verifyGPGKeyScript = `out=$(gpg --batch --show-keys --with-colons "$1") || { rm -f -- "$1"; exit 1; }
+pubs=$(printf '%s\n' "$out" | awk -F: '$1=="pub"{p=1; next} p && $1=="fpr"{print $10; p=0}')
+if [ "$pubs" != "$2" ]; then rm -f -- "$1"; exit 1; fi`
+
 // DockerInstallSteps returns the commands that add Docker's apt repository and
-// install Docker Engine with the Compose v2 plugin for the given OS. It runs
-// nothing; the caller decides when to execute the steps, wrapping them with
-// Sudo as needed. o must come from ParseOSRelease; an unsupported OS or architecture returns
+// install Docker Engine with the Compose v2 plugin for the given OS. It verifies
+// Docker's official GPG key fingerprint before trusting it. It runs nothing;
+// the caller decides when to execute the steps, wrapping them with Sudo as
+// needed. o must come from ParseOSRelease; an unsupported OS or architecture returns
 // nil.
 func DockerInstallSteps(o OS, arch string) []Step {
 	codename, ok := codenames[o]
 	if !ok || (arch != "amd64" && arch != "arm64") {
 		return nil
 	}
+	const keyPath = "/etc/apt/keyrings/docker.asc"
+	const keyTmp = keyPath + ".tmp"
 	base := "https://download.docker.com/linux/" + o.ID
-	repo := "deb [arch=" + arch + " signed-by=/etc/apt/keyrings/docker.asc] " + base + " " + codename + " stable\n"
+	repo := "deb [arch=" + arch + " signed-by=" + keyPath + "] " + base + " " + codename + " stable\n"
 	apt := func(args ...string) []string {
 		return append([]string{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-o", "DPkg::Lock::Timeout=120"}, args...)
 	}
 	return []Step{
 		{Args: apt("update")},
-		{Args: apt("install", "-y", "ca-certificates", "curl")},
+		{Args: apt("install", "-y", "ca-certificates", "curl", "gnupg")},
 		{Args: []string{"install", "-m", "0755", "-d", "/etc/apt/keyrings"}},
-		{Args: []string{"curl", "-fsSL", base + "/gpg", "-o", "/etc/apt/keyrings/docker.asc"}},
-		{Args: []string{"chmod", "a+r", "/etc/apt/keyrings/docker.asc"}},
+		{Args: []string{"curl", "-fsSL", base + "/gpg", "-o", keyTmp}},
+		{Args: []string{"sh", "-c", verifyGPGKeyScript, "verify-docker-gpg", keyTmp, DockerGPGFingerprint}},
+		{Args: []string{"chmod", "a+r", keyTmp}},
+		{Args: []string{"mv", "-f", keyTmp, keyPath}},
 		// tee carries the repository line on stdin: there is no argument-list
 		// command that writes a file, and a shell redirect would be a raw
 		// string (A2).

@@ -1,7 +1,7 @@
 {
-  "id": "sha256-6c14c4eff6a2bbc5ba64d0f63f252af50c91ed985e70691c4457310011faba91",
+  "id": "sha256-5f49ab9b888726cba89da9af3cc07d269d55243a6daee5b7c7e2464f796dac7b",
   "inputs": {
-    "recipes": "sha256-266f85ffca59ceb0beba07be7e673ba7c1c05a6980c83538ad31652719114c73"
+    "recipes": "sha256-f0f51166dc835a1582d11406f82818c7e59e30a9309e0dfc94a844792cbd2e8a"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -10,7 +10,7 @@
         "/root/.agents/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0",
         "/root/.olympus-build/Dockerfile": "sha256-0cf4cedc96f787c16d6df003430f0c90bfcc05222026e3b4bcd393e6f8d63875"
       },
-      "hash": "sha256-53701cc678f3fe202f2e37a6afbd0ecdb66d5882db0d29ad715b7ff05cfc6d73",
+      "hash": "sha256-edca400f54aff2f8fb549d4519871893a0f7d7ba53b3ab1e4ecc5ae6cb5c81d9",
       "health": {
         "command": [
           "goose",
@@ -19,6 +19,9 @@
         "timeout": "60s"
       },
       "image": "olympus/goose:sha256-023244b0844d",
+      "secret_envs": {
+        "model-key": "OPENAI_API_KEY"
+      },
       "secrets": [
         "model-key"
       ]

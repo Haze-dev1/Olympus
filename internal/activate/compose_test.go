@@ -56,9 +56,9 @@ func TestComposeLifecycleArguments(t *testing.T) {
 		want []string
 	}{
 		{
-			name: "recreate includes init dependencies",
+			name: "recreate includes init dependencies and removes orphans",
 			run:  func(c Compose) error { return c.Recreate(context.Background(), "generation.yaml", []string{"one"}) },
-			want: []string{"up", "-d", "--no-build", "--pull", "never", "--force-recreate", "one"},
+			want: []string{"up", "-d", "--no-build", "--pull", "never", "--force-recreate", "--remove-orphans", "one"},
 		},
 		{
 			name: "down includes orphans without removing volumes",
@@ -221,5 +221,49 @@ exit 1
 				t.Fatalf("unexpected log %q", b)
 			}
 		})
+	}
+}
+
+func TestComposePruneImages(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	bin := filepath.Join(dir, "docker")
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> '` + calls + `'
+if [ "$1" = "images" ]; then
+  printf '%s\n' \
+    'olympus/codex:sha256-aaaaaaaaaaaa' \
+    'olympus/codex:sha256-bbbbbbbbbbbb' \
+    'olympus/codex:sha256-bbbbbbbbbbbb' \
+    'olympus/custom:latest' \
+    'ghcr.io/anomalyco/opencode:1.0.196'
+  exit 0
+fi
+exit 0
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep := map[string]bool{"olympus/codex:sha256-aaaaaaaaaaaa": true}
+	removed, err := (Compose{Bin: bin}).PruneImages(context.Background(), keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved := []string{"olympus/codex:sha256-bbbbbbbbbbbb"}
+	if !slices.Equal(removed, wantRemoved) {
+		t.Fatalf("removed = %q, want %q", removed, wantRemoved)
+	}
+	raw, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCalls := string(raw)
+	if !strings.Contains(gotCalls, "image rm -- olympus/codex:sha256-bbbbbbbbbbbb") {
+		t.Fatalf("missing image rm call in:\n%s", gotCalls)
+	}
+	for _, untouched := range []string{"sha256-aaaaaaaaaaaa", "olympus/custom:latest", "opencode"} {
+		if strings.Contains(gotCalls, untouched) {
+			t.Fatalf("touched protected/non-Olympus image %q in:\n%s", untouched, gotCalls)
+		}
 	}
 }

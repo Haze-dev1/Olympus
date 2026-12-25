@@ -9,8 +9,44 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Haze-dev1/Olympus/internal/recipe"
 	"github.com/Haze-dev1/Olympus/internal/stack"
 )
+
+// TestAllRecipesSetNoNewPrivileges ensures every shipped recipe hardens its
+// container with runtime.no_new_privileges: true and Hermes verifies gateway liveness.
+func TestAllRecipesSetNoNewPrivileges(t *testing.T) {
+	entries, err := os.ReadDir("../../recipes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		t.Run(name, func(t *testing.T) {
+			r, d := recipe.Load("../../recipes", name)
+			if len(d.Errors) > 0 {
+				t.Fatalf("recipe %s failed validation: %v", name, d.Errors)
+			}
+			if !r.RuntimeOptions().NoNewPrivileges {
+				t.Errorf("recipes/%s/recipe.yaml does not set runtime.no_new_privileges: true", name)
+			}
+			if name == "hermes" {
+				joined := strings.Join(r.Health.Command, " ")
+				if strings.Contains(joined, "--version") || !strings.Contains(joined, "gateway status") {
+					t.Errorf("hermes health.command = %q, want gateway status liveness check", joined)
+				}
+			}
+		})
+		count++
+	}
+	if count != 11 {
+		t.Fatalf("checked %d recipes, want 11", count)
+	}
+}
 
 // TestRecipeBuildInputPins checks that both Pi recipes' generated build context
 // contains the pinned install inputs required by ADR 0051.

@@ -9,6 +9,8 @@ env:
   PI_SKIP_VERSION_CHECK: "1"
   PI_TELEMETRY: "0"
 command: [sleep, infinity]
+runtime:
+  no_new_privileges: true
 build:
   src: Dockerfile
   dst: /root/.olympus-build/Dockerfile

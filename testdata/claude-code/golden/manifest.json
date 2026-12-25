@@ -1,7 +1,7 @@
 {
-  "id": "sha256-0b8774258d5009f55c8417357b44338fb3c8fc156c49296b8719b48da7d7db92",
+  "id": "sha256-a271e36d5ceb24a1115b8622883d83d02ae026e62d039eea3facef5b70e09ad2",
   "inputs": {
-    "recipes": "sha256-a0e7b255a0692ea97099ad9b274da6f2893231acc4640e7fe116f3dc46e308ab"
+    "recipes": "sha256-ddcd5012737a6ba79b95cc216978213a75f6493fa15d2cb4c45aa09ccaa665cb"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -13,7 +13,7 @@
         "/root/.olympus-build/package-lock.json": "sha256-7ad2897ed7a1672532384227d03c7f5b7feaf7c7b6a5f27affac31d388b23900",
         "/root/.olympus-build/package.json": "sha256-de7ce6d53440f4717a687b81f45090e6ee00ffe0c24fc99eec9c9ce58bbc0d4c"
       },
-      "hash": "sha256-d1a99814cef9a6bbb102a9c4b641b23ef84c452242ed787c6d4ee512285b2200",
+      "hash": "sha256-a63f3a6afbcbb4e5e495e1248bbc8d1d8c805f8e0232967c75009499f2622b65",
       "health": {
         "command": [
           "claude",
@@ -22,6 +22,10 @@
         "timeout": "60s"
       },
       "image": "olympus/claude:sha256-817a0e10a968",
+      "secret_envs": {
+        "github-token": "GITHUB_TOKEN",
+        "model-key": "ANTHROPIC_API_KEY"
+      },
       "secrets": [
         "github-token",
         "model-key"

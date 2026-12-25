@@ -33,6 +33,7 @@ type Tool struct {
 	Image       string            `json:"image"`
 	Files       map[string]string `json:"files"`
 	Secrets     []string          `json:"secrets"`
+	SecretEnvs  map[string]string `json:"secret_envs,omitempty"`
 }
 type Manifest struct {
 	Version int               `json:"version"`
