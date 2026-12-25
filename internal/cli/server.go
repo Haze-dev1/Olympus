@@ -39,40 +39,6 @@ func storeManifest(root string) activate.ManifestHealthSource {
 	}
 }
 
-// quietCompose avoids copying untrusted container output into activator logs.
-type quietCompose struct{ activate.Compose }
-
-func (c quietCompose) Pull(ctx context.Context, p string) error {
-	if c.Compose.Pull(ctx, p) != nil {
-		return errors.New("compose pull failed")
-	}
-	return nil
-}
-func (c quietCompose) Build(ctx context.Context, p string) error {
-	if c.Compose.Build(ctx, p) != nil {
-		return errors.New("compose build failed")
-	}
-	return nil
-}
-func (c quietCompose) Up(ctx context.Context, p string) error {
-	if c.Compose.Up(ctx, p) != nil {
-		return errors.New("compose up failed")
-	}
-	return nil
-}
-func (c quietCompose) Down(ctx context.Context, p string) error {
-	if c.Compose.Down(ctx, p) != nil {
-		return errors.New("compose down failed")
-	}
-	return nil
-}
-func (c quietCompose) Exec(ctx context.Context, p, t string, a []string) error {
-	if c.Compose.Exec(ctx, p, t, a) != nil {
-		return errors.New("compose exec failed")
-	}
-	return nil
-}
-
 func server(args []string, out, stderr io.Writer) int {
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -104,7 +70,7 @@ func server(args []string, out, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "server commands require root")
 		return 1
 	}
-	runner := quietCompose{}
+	runner := activate.Compose{}
 	a := activate.Activator{Runner: runner, Checker: activate.Checker{Runner: runner}, Health: storeManifest(activate.DefaultRoot), Log: out, Request: *request, Payload: *payload, ConfirmTimeout: *timeout}
 	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "expected-current" {
@@ -191,18 +157,4 @@ func server(args []string, out, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stderr, "server command failed; inspect the activation state and log")
 	return 1
-}
-
-func (c quietCompose) DownProject(ctx context.Context) error {
-	if c.Compose.DownProject(ctx) != nil {
-		return errors.New("compose down failed")
-	}
-	return nil
-}
-
-func (c quietCompose) Recreate(ctx context.Context, p string, tools []string) error {
-	if c.Compose.Recreate(ctx, p, tools) != nil {
-		return errors.New("compose recreate failed")
-	}
-	return nil
 }

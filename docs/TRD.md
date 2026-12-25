@@ -269,7 +269,7 @@ It reads no secret values, no server state, no clock and no randomness, and sort
 ### 6.1 Steps
 
 1. **Parse and validate** `stack.yaml` against `stack.schema.json`; report every error with line and column.
-2. **Resolve the catalog.** If `stack.lock` exists, use its revision; fetch the catalog tarball for that revision into `~/.cache/olympus/inputs/<hash>/` unless cached; verify the hash. If the lock is missing, resolve the newest revision and write the lock (section 6.4).
+2. **Resolve the catalog.** HTTP requests default to a two-minute timeout and compressed archives are limited to 64 MiB. If `stack.lock` exists, use its revision; fetch the catalog tarball for that revision into `~/.cache/olympus/inputs/<hash>/` unless cached; verify the hash. If the lock is missing, resolve the newest revision and write the lock (section 6.4).
 3. **Load recipes** for every tool and validate them against `recipe.schema.json`.
 4. **Check references:** every MCP name an agent lists exists; every channel is supported by the recipe (else error); every MCP server, skill or channel the recipe cannot accept produces a warning naming the tool.
 5. **Render each tool** (section 6.2).
@@ -356,8 +356,10 @@ On the first `plan` or `apply`, over SSH:
 2. Detect the OS from `/etc/os-release`; refuse anything but Ubuntu 22.04, 24.04 and Debian 12.
 3. Check for root, or passwordless sudo; with neither, stop and print the exact command that needs it.
 4. Run the read-only preflight described below. `plan` and `apply` both run it; a failure stops before anything is installed or written.
-5. Install Docker Engine and the Compose plugin from Docker's apt repository if missing (only during `apply`, after the preflight passes).
-6. Create `/var/lib/olympus/` and `key` if missing, only during `apply`.
+5. During `apply`, start and enable a stopped Docker service when Compose is installed. For a new installation, select Docker’s apt repository for the dpkg architecture (amd64 or arm64) and allow 120 seconds for the dpkg lock.
+6. Create the private upload directories before sending the activator for apply, rollback, gc or destroy. Only apply creates a missing fingerprint key.
+
+SSH sends a keepalive every 30 seconds and closes the connection after 30 seconds without a reply. Remote errors identify the command run under sudo. Activation logs include only recognized Docker error phrases from the last 4 KiB of lifecycle stderr. Exec and post-install output is discarded.
 
 The preflight compares the server with the stack before any mutation:
 
@@ -503,7 +505,7 @@ Every secret value read from `.env` is registered with `internal/redact` before 
 
 Help is available through `olym --help`, `olym help` and `olym <command> --help`, without loading the stack. Client options are command-specific; unrelated options fail rather than being silently ignored. `--` ends option parsing, including after a saved-plan argument. Invalid-option errors point to command help without echoing arbitrary input values. See [ADR 0062](ADR.md#0062-validate-cli-options-per-command).
 
-All client server commands share stack connection settings and the known_hosts selection/prompt policy. `status --json` returns an object with a `tools` array of name, state, health, image and generation, and an optional `interrupted_activation` object (`phase`, `message`). Status runs a bounded current readiness check when declared. If an unconfirmed journal is past its deadline or no writer holds the activation lock, it reports the interruption and leaves `tools` empty rather than attributing candidate containers to `current`. Status never recovers the journal; the next server write that takes the activation lock does. `rollback` uses the same detached start and fresh SSH confirmation as apply. `destroy` always asks y/N; without `--delete-data` it keeps project volumes and server state. With that flag it also deletes all volumes labelled for the Olympus project, including removed tools' volumes, and everything under the Olympus root except its `lock` file, which stays so a concurrent run never holds a different lock.
+All client server commands share stack connection settings and the known_hosts selection/prompt policy. `status --json` returns an object with a `tools` array of name, state, health, image and generation, and an optional `interrupted_activation` object (`phase`, `message`). Status runs a bounded current readiness check when declared. If an unconfirmed journal is past its deadline or no writer holds the activation lock, it reports the interruption and leaves `tools` empty rather than attributing candidate containers to `current`. Status never recovers the journal; the next server write that takes the activation lock does. `rollback` uses the same detached start and fresh SSH confirmation as apply. `destroy` always asks y/N; without `--delete-data` it keeps project volumes and server state. If the current generation is missing or unreadable, destroy removes containers and networks by the Olympus project label. With that flag it also deletes all volumes labelled for the Olympus project, including removed tools' volumes, and everything under the Olympus root except its `lock` file, which stays so a concurrent run never holds a different lock.
 
 ### 10.1 Exit codes
 

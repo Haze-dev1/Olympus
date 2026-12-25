@@ -79,3 +79,147 @@ func TestComposeLifecycleArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestDestroyProjectFallback(t *testing.T) {
+	for _, state := range []string{"fresh", "kept", "damaged", "interrupted", "no docker", "network error"} {
+		t.Run(state, func(t *testing.T) {
+			f := newFixture(t)
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			calls := filepath.Join(dir, "calls")
+			t.Setenv("CALLS", calls)
+			t.Setenv("STATE", state)
+			script := `#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$1 $2" in
+  "container ls") echo abc ;;
+  "network ls") echo def ;;
+  "network rm") if [ "$STATE" = "network error" ]; then exit 1; fi ;;
+  "volume ls") echo data ;;
+esac
+`
+			if state != "no docker" {
+				if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if state == "kept" || state == "damaged" || state == "interrupted" {
+				id := f.addGeneration(t, "first", nil, "services: {}\n")
+				f.activate(t, id)
+				if state == "interrupted" {
+					if err := f.begin(id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if state == "kept" {
+					if err := f.Destroy(t.Context(), false); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(filepath.Join(f.Root, "store", "gen-"+id, "manifest.json"), []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.Runner = Compose{}
+			err := f.Destroy(t.Context(), true)
+			if state == "network error" {
+				if err == nil {
+					t.Fatal("ignored network error")
+				}
+				if _, e := os.Stat(filepath.Join(f.Root, "store")); e != nil {
+					t.Fatal(e)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(f.Root)
+			if err != nil || len(entries) != 1 || entries[0].Name() != "lock" {
+				t.Fatalf("remaining files %v, err %v", entries, err)
+			}
+			if state == "no docker" {
+				return
+			}
+			got, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `container ls --quiet --filter label=com.docker.compose.project=olympus --no-trunc --all
+container rm -f -- abc
+network ls --quiet --filter label=com.docker.compose.project=olympus --no-trunc
+network rm -- def
+volume ls --filter label=com.docker.compose.project=olympus --format {{.Name}}
+volume rm -- data
+`
+			if string(got) != want {
+				t.Fatalf("got %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestComposeFailureLog(t *testing.T) {
+	for _, verb := range []string{"pull", "build", "up", "down", "exec", "post_install"} {
+		t.Run(verb, func(t *testing.T) {
+			f := newFixture(t)
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "docker")
+			script := `#!/bin/sh
+echo private-stdout
+echo 'error: no space left on device private-stderr' >&2
+exit 1
+`
+			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "compose.yaml")
+			if err := os.WriteFile(file, []byte("services:\n  demo:\n    image: missing\n    build: {context: .}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c := Compose{Bin: bin}
+			if err := f.ensureRoot(); err != nil {
+				t.Fatal(err)
+			}
+			closeLog, err := f.beginLog("activate")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			switch verb {
+			case "pull":
+				err = c.Pull(ctx, file)
+			case "build":
+				err = c.Build(ctx, file)
+			case "up":
+				err = c.Up(ctx, file)
+			case "down":
+				err = c.Down(ctx, file)
+			case "exec":
+				err = c.Exec(ctx, file, "demo", nil)
+			case "post_install":
+				err = c.PostInstall(ctx, file, "demo", nil)
+			}
+			f.logf("failure: %v", err)
+			closeLog()
+			if err == nil {
+				t.Fatal("expected failure")
+			}
+			files, err := os.ReadDir(filepath.Join(f.Root, "log"))
+			if err != nil || len(files) != 1 {
+				t.Fatal(err)
+			}
+			info, err := files[0].Info()
+			if err != nil || info.Mode().Perm() != 0600 {
+				t.Fatal("expected private log")
+			}
+			b, err := os.ReadFile(filepath.Join(f.Root, "log", files[0].Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantReason := verb != "exec" && verb != "post_install"
+			if strings.Contains(string(b), "private") || strings.Contains(string(b), "no space left on device") != wantReason {
+				t.Fatalf("unexpected log %q", b)
+			}
+		})
+	}
+}

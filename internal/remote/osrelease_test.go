@@ -61,7 +61,7 @@ func TestParseOSRelease(t *testing.T) {
 }
 
 func TestDockerInstallSteps(t *testing.T) {
-	steps := DockerInstallSteps(OS{ID: "ubuntu", VersionID: "24.04"})
+	steps := DockerInstallSteps(OS{ID: "ubuntu", VersionID: "24.04"}, "arm64")
 	if len(steps) == 0 {
 		t.Fatal("DockerInstallSteps returned no steps")
 	}
@@ -77,6 +77,9 @@ func TestDockerInstallSteps(t *testing.T) {
 		}
 		if len(step.Args) >= 3 && step.Args[0] == "env" && step.Args[1] == "DEBIAN_FRONTEND=noninteractive" && step.Args[2] == "apt-get" {
 			aptNonInteractive++
+			if !strings.Contains(strings.Join(step.Args, " "), "-o DPkg::Lock::Timeout=120") {
+				t.Errorf("missing lock timeout in %q", step.Args)
+			}
 		}
 		if step.Args[0] == "tee" {
 			repo = string(step.Stdin)
@@ -90,7 +93,7 @@ func TestDockerInstallSteps(t *testing.T) {
 	if aptNonInteractive != 4 {
 		t.Errorf("apt steps with DEBIAN_FRONTEND=noninteractive = %d, want 4", aptNonInteractive)
 	}
-	if !strings.Contains(repo, "download.docker.com/linux/ubuntu") || !strings.Contains(repo, "noble") {
+	if !strings.Contains(repo, "arch=arm64 ") || !strings.Contains(repo, "download.docker.com/linux/ubuntu") || !strings.Contains(repo, "noble") {
 		t.Errorf("repository line = %q, want the ubuntu repository at codename noble", repo)
 	}
 	if !installsCompose {
@@ -99,7 +102,7 @@ func TestDockerInstallSteps(t *testing.T) {
 }
 
 func TestDockerInstallStepsUnknownOS(t *testing.T) {
-	if steps := DockerInstallSteps(OS{ID: "centos", VersionID: "9"}); steps != nil {
+	if steps := DockerInstallSteps(OS{ID: "centos", VersionID: "9"}, "amd64"); steps != nil {
 		t.Errorf("DockerInstallSteps(centos) = %v, want nil", steps)
 	}
 }

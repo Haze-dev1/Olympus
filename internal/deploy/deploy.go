@@ -75,6 +75,10 @@ func Dial(cfg remote.Config, version string) (*Client, error) {
 }
 
 func (c *Client) run(ctx context.Context, args []string, in io.Reader) ([]byte, error) {
+	op := args[0]
+	if op == "env" && len(args) > 2 && args[1] == "DEBIAN_FRONTEND=noninteractive" {
+		op = args[2]
+	}
 	if c.sudo {
 		args = remote.Sudo(args)
 	}
@@ -82,11 +86,13 @@ func (c *Client) run(ctx context.Context, args []string, in io.Reader) ([]byte, 
 	// Never expose remote output or input through an error, especially for secrets.
 	if err != nil {
 		code := 1
-		var exit interface{ ExitStatus() int }
-		if errors.As(err, &exit) {
+		if exit, ok := errors.AsType[interface {
+			error
+			ExitStatus() int
+		}](err); ok {
 			code = exit.ExitStatus()
 		}
-		return nil, &CommandError{Operation: args[0], Code: code}
+		return nil, &CommandError{Operation: op, Code: code}
 	}
 	return out, nil
 }
@@ -103,14 +109,35 @@ func (c *Client) PrepareServer(ctx context.Context) error {
 
 	_, dockerErr := c.run(ctx, []string{"docker", "info"}, nil)
 	_, composeErr := c.run(ctx, []string{"docker", "compose", "version"}, nil)
-	if dockerErr != nil || composeErr != nil {
-		for _, step := range remote.DockerInstallSteps(osInfo) {
+	if dockerErr != nil && composeErr == nil {
+		if _, err = c.run(ctx, []string{"systemctl", "enable", "--now", "docker"}, nil); err != nil {
+			return err
+		}
+		if _, err = c.run(ctx, []string{"docker", "info"}, nil); err != nil {
+			return err
+		}
+	}
+	if composeErr != nil {
+		arch, err := c.run(ctx, []string{"dpkg", "--print-architecture"}, nil)
+		if err != nil {
+			return err
+		}
+		steps := remote.DockerInstallSteps(osInfo, strings.TrimSpace(string(arch)))
+		if len(steps) == 0 {
+			return errors.New("deploy: unsupported Docker architecture")
+		}
+		for _, step := range steps {
 			if _, err = c.run(ctx, step.Args, bytes.NewReader(step.Stdin)); err != nil {
 				return err
 			}
 		}
 	}
-	_, err = c.run(ctx, []string{"install", "-d", "-m", "0700", "-o", "root", "-g", "root", root, root + "/store", root + "/store/.incoming", root + "/bin"}, nil)
+	return c.EnsureDirs(ctx)
+}
+
+// EnsureDirs prepares the private upload directories without installing Docker.
+func (c *Client) EnsureDirs(ctx context.Context) error {
+	_, err := c.run(ctx, []string{"install", "-d", "-m", "0700", "-o", "root", "-g", "root", root, root + "/store", root + "/store/.incoming", root + "/bin"}, nil)
 	return err
 }
 

@@ -816,12 +816,14 @@ func TestComposeCommandsAreScopedAndListed(t *testing.T) {
 	}
 
 	got := out.String()
+	if strings.Contains(got, "exec -T") {
+		t.Fatal("exec output reached the lifecycle log")
+	}
 	for _, want := range []string{
 		"compose -p olympus -f /srv/compose.yaml pull",
 		"compose -p olympus -f /srv/compose.yaml up -d --no-build --pull never --remove-orphans",
 		"compose -p olympus -f /srv/compose.yaml up -d --no-build --pull never --force-recreate observatory notes",
 		"compose -p olympus -f /srv/compose.yaml down --remove-orphans",
-		"compose -p olympus -f /srv/compose.yaml exec -T observatory curl -fsS http://127.0.0.1:8080/healthz",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)

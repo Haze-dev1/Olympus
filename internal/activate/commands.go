@@ -163,38 +163,16 @@ func (a *Activator) Destroy(ctx context.Context, data bool) error {
 	}
 	defer lock.Close()
 	if err := a.recoverInterrupted(ctx); err != nil {
-		return err
-	}
-	t, _, ok, err := a.current()
-	if err != nil {
-		return err
-	}
-	if ok {
-		if data {
-			//nolint:gosec // G204: arguments are fixed strings and sanitized paths, no shell interpolation (A2)
-			cmd := exec.CommandContext(ctx, "docker", "compose", "-p", Project, "-f", t.composeFile(), "down", "--volumes", "--remove-orphans")
-			if cmd.Run() != nil {
-				return errors.New("destroy: Compose down failed")
-			}
-		} else if err := a.Runner.Down(ctx, t.composeFile()); err != nil {
+		// An unreadable current generation can block journal recovery. Only
+		// explicit data deletion may abandon it and its pending secret backup.
+		if _, _, _, currentErr := a.current(); !data || currentErr == nil {
 			return err
 		}
 	}
+	if err := a.destroyProject(ctx, data); err != nil {
+		return err
+	}
 	if data {
-		// Include volumes of tools removed in older generations, but never touch
-		// volumes outside the Olympus project.
-		cmd := exec.CommandContext(ctx, "docker", "volume", "ls", "--filter", "label=com.docker.compose.project="+Project, "--format", "{{.Name}}")
-		b, e := cmd.Output()
-		if e != nil {
-			return errors.New("destroy: cannot list project volumes")
-		}
-		names := strings.Fields(string(b))
-		if len(names) > 0 {
-			args := append([]string{"volume", "rm", "--"}, names...)
-			if exec.CommandContext(ctx, "docker", args...).Run() != nil {
-				return errors.New("destroy: cannot delete project volumes")
-			}
-		}
 		if filepath.Clean(a.root()) == "/" {
 			return fmt.Errorf("destroy: invalid root")
 		}
@@ -218,6 +196,54 @@ func (a *Activator) Destroy(ctx context.Context, data bool) error {
 	// Numbered generations and the store stay.
 	if err := os.Remove(a.currentLink()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("destroy: %w", err)
+	}
+	return nil
+}
+
+// destroyProject removes Docker resources before any local state is deleted.
+func (a *Activator) destroyProject(ctx context.Context, data bool) error {
+	t, _, ok, err := a.current()
+	if err != nil || !ok {
+		down, supported := a.Runner.(interface{ DownProject(context.Context) error })
+		if !supported {
+			return errors.New("destroy: project cleanup unavailable")
+		}
+		if downErr := down.DownProject(ctx); downErr != nil {
+			// A newly provisioned host may never have had Docker installed.
+			// Never ignore a daemon failure or skip cleanup of a known deployment.
+			if err == nil && errors.Is(downErr, exec.ErrNotFound) {
+				_, stateErr := os.Lstat(a.statePath())
+				numbers, listErr := a.generations()
+				if errors.Is(stateErr, os.ErrNotExist) && listErr == nil && len(numbers) == 0 {
+					return nil
+				}
+			}
+			return downErr
+		}
+	} else if data {
+		//nolint:gosec // G204: arguments are fixed strings and sanitized paths, no shell interpolation (A2)
+		cmd := exec.CommandContext(ctx, "docker", "compose", "-p", Project, "-f", t.composeFile(), "down", "--volumes", "--remove-orphans")
+		if cmd.Run() != nil {
+			return errors.New("destroy: Compose down failed")
+		}
+	} else {
+		return a.Runner.Down(ctx, t.composeFile())
+	}
+	if data {
+		// Include volumes of tools removed in older generations, but never touch
+		// volumes outside the Olympus project.
+		cmd := exec.CommandContext(ctx, "docker", "volume", "ls", "--filter", "label=com.docker.compose.project="+Project, "--format", "{{.Name}}")
+		b, e := cmd.Output()
+		if e != nil {
+			return errors.New("destroy: cannot list project volumes")
+		}
+		names := strings.Fields(string(b))
+		if len(names) > 0 {
+			args := append([]string{"volume", "rm", "--"}, names...)
+			if exec.CommandContext(ctx, "docker", args...).Run() != nil {
+				return errors.New("destroy: cannot delete project volumes")
+			}
+		}
 	}
 	return nil
 }
