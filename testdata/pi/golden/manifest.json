@@ -1,19 +1,19 @@
 {
-  "id": "sha256-ae36496056c1dd645d4bbb79c0f8d04e364af250432b9d2f9eecf74d6fe74dc1",
+  "id": "sha256-a5e35a9e3b9eca244eac3c3c33ac1086aa231bbb74f3b6d84f2cf3627d60e51c",
   "inputs": {
-    "recipes": "sha256-3ce6d07a1c074cba8a86ec8d8e11ceb6238a4e67d6a9121df876a426d3014ae2"
+    "recipes": "sha256-6436760e90b1b9f31eb1bb62f93ca8debac7b5e4b5ba478da6158eee1d302fa4"
   },
   "olym": "0.1.0-dev",
   "tools": {
     "pi": {
       "files": {
         "/root/.olympus-build/Dockerfile": "sha256-8722ca9ef2ef9ae333a40a1036a13f93e9b460c7696d85c048e9e308ad3c126b",
-        "/root/.olympus-build/package-lock.json": "sha256-1c14b81414a5fda61d722505c668f92ab41bf5a137482df4e239435e7a566906",
-        "/root/.olympus-build/package.json": "sha256-07a7507000f2916267578ec673c20ab97e6855e312c7fa581b2ad5c19df3ffe6",
+        "/root/.olympus-build/package-lock.json": "sha256-60360c29798a8fe1f345ac977f9a0ac2c133bdd63d52faea84ba1ccd2c28871b",
+        "/root/.olympus-build/package.json": "sha256-3aed8f8866fdf16cd057b1396100a21b8b4d615fda0f6743fe1b53d327da2731",
         "/root/.pi/agent/mcp.json": "sha256-cb25d562f30323513dfad7dec91bba1a638dd9d286fcfbb609a29512f60c5775",
         "/root/.pi/agent/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-20157405ec8cf7c4df1de96a0b3a141eff76ec63b9ccc7a9c5f28ac38331d086",
+      "hash": "sha256-911fee4bcb1078a0a8ef5a9d5e5f27f35d6380b0f9a340fcd318acaa434a9825",
       "health": {
         "command": [
           "pi",
@@ -21,7 +21,7 @@
         ],
         "timeout": "60s"
       },
-      "image": "olympus/pi:sha256-c3d316e32bb5",
+      "image": "olympus/pi:sha256-57ff01a3bd3c",
       "secrets": [
         "github-token",
         "model-key"
