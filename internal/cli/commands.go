@@ -369,7 +369,7 @@ func enrichPlanDetails(diff *plan.Diff, in eval.Inputs) {
 	tools := in.Stack.Tools()
 	for i := range diff.Changes {
 		ch := &diff.Changes[i]
-		if ch.Kind != "add" {
+		if ch.Kind != "+" {
 			continue
 		}
 		tool, ok := tools[ch.Name]

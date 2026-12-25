@@ -10,6 +10,7 @@ import (
 	"github.com/Haze-dev1/Olympus/internal/activate"
 	"github.com/Haze-dev1/Olympus/internal/deploy"
 	"github.com/Haze-dev1/Olympus/internal/eval"
+	"github.com/Haze-dev1/Olympus/internal/generation"
 	"github.com/Haze-dev1/Olympus/internal/plan"
 	"github.com/Haze-dev1/Olympus/internal/recipe"
 	"github.com/Haze-dev1/Olympus/internal/stack"
@@ -290,11 +291,14 @@ func TestEnrichPlanDetails(t *testing.T) {
 			"opencode": {Ports: []int{4096}},
 		},
 	}
-	diff := plan.Diff{Changes: []plan.Change{{Name: "opencode", Kind: "add"}}}
+	desired := generation.Manifest{Tools: map[string]generation.Tool{"opencode": {}}}
+	diff := plan.Compare(desired, generation.Manifest{}, nil)
 	enrichPlanDetails(&diff, in)
-	want := "127.0.0.1:4096, 1 MCP, 2 skills, telegram"
-	if diff.Changes[0].Detail != want {
-		t.Fatalf("got %q, want %q", diff.Changes[0].Detail, want)
+	var out bytes.Buffer
+	diff.Print(&out)
+	want := "  + opencode         new tool (127.0.0.1:4096, 1 MCP, 2 skills, telegram)\n"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("got %q, want it to contain %q", out.String(), want)
 	}
 }
 

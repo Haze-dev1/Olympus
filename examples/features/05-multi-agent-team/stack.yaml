@@ -100,8 +100,8 @@ agents:
   opencode:
     # Recipe name from the catalog
     recipe: opencode
-    # Shared MCP servers granted to OpenCode
-    mcps: [github, docs]
+    # Remote MCP only: the OpenCode image has no npx to run the github server
+    mcps: [docs]
     # Shared skills granted to OpenCode
     skills: all
     # Secrets required by OpenCode

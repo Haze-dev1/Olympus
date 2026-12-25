@@ -85,6 +85,8 @@ agents:
       github-token: ${GH_TOKEN}
 ```
 
+`npx` stdio MCP servers run in recipes whose images include Node (such as Hermes, Codex, Claude Code and pi); OpenCode's image has no `npx`, so give it remote HTTP or SSE MCP servers (`url:`) instead.
+
 Reference all secrets with `${VARIABLE}`. Store secret values in a mode `0600` `.env` file beside `stack.yaml` and never commit it (Olympus reads stack secret values only from this `.env` file, not from the process environment):
 
 ```sh

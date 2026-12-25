@@ -77,3 +77,11 @@ Three independent Council members (Claude Opus 5.6, Codex GPT-6.2-Sol, Antigravi
 - **Ergonomics & diagnostics:** Added `-yes` to `rollback` (now prompted) and `destroy`; reported restored generation and non-versioned secret caveat on `rollback`; made `gc` human-readable with `-json`; accepted `--version`/`-v` and listed `version` in root help; hid `-unsafe-dev-activator` from `--help` on signed release builds; added unknown-field suggestions, cleaner missing-file/`.env`/recipe errors, actionable MCP secret hints, auto-wired `channels.<name>.token` secrets, and allowlist-safe flag errors.
 - **Docs & tests:** Fixed copy-paste quickstarts in `README.md` and `docs/usage/stack-reference.md` with `TestDocQuickstartStacksValid`; synced `docs/usage/commands.md`, `recipes/opencode/README.md`, and `docs/security/data-flow.md`.
 - **Verification:** Full `go build`, `go vet ./...`, `go vet -tags=lab ./...`, `go test -count=1 ./...`, `go test -race -short -count=1 ./...`, `gofmt -l .`, `golangci-lint run ./...`, `scripts/check-links.py`, and `docs/tracker/progress.json` check — followed by Council Round 2 live Ubuntu 24.04 KVM verification.
+
+### Round 2 follow-ups (2026-12-25)
+
+- `enrichPlanDetails` matched kind `add`, but `plan.Compare` sets `+`, so the new-tool summary never reached live `olym plan` output. The old test built the wrong kind by hand and hid it; `TestEnrichPlanDetails` now goes through `plan.Compare` and `Diff.Print`.
+- `UPTIME` trims Compose's trailing " ago" (`6 seconds`), covered in `TestToolStatusProbesConcurrently`.
+- The `full-stack` and `05-multi-agent-team` examples no longer give OpenCode the `npx` GitHub MCP, because its image has no `npx`. `full-stack` also drops OpenCode's now unused `github-token`. The README quickstart states the limit.
+- No new ADR: these correct behaviour already described by ADR 0067.
+- Verification (macOS arm64): `go build`, `go vet ./...`, `go vet -tags=lab ./...`, `go test -count=1 ./...`, `go test -race -short -count=1 ./...`, `gofmt -l .`, `scripts/check-links.py` and the `progress.json` parse pass. The updated plan test fails against the old `add` check. Not run: `golangci-lint` (not installed locally; left to CI) and the lab VM.

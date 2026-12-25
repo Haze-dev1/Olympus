@@ -129,7 +129,7 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 					s.Health = r.Health
 				}
 				if r.RunningFor != "" {
-					s.Uptime = r.RunningFor
+					s.Uptime = strings.TrimSuffix(r.RunningFor, " ago")
 				} else if r.Status != "" {
 					s.Uptime = r.Status
 				}

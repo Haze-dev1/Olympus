@@ -52,7 +52,7 @@ The team coordinates across chat and coding roles while sharing common tool defi
 ## Shared Infrastructure
 
 - **Shared MCP Servers:**
-  - A stdio GitHub MCP server (`npx @modelcontextprotocol/server-github`) gives every agent access to repositories and issue tracking.
+  - A stdio GitHub MCP server (`npx @modelcontextprotocol/server-github`) gives Hermes, Codex and Claude Code access to repositories and issue tracking. OpenCode does not get it because its image has no `npx`.
   - An HTTP documentation MCP server (`https://mcp.example.test/mcp`) provides team documentation access.
   - Olympus automatically translates these definitions into each agent's native format (YAML for Hermes, TOML for Codex, JSON for Claude Code and OpenCode).
 - **Shared Skills:**
