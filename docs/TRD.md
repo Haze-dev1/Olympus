@@ -417,9 +417,11 @@ CLI                                         SERVER
 
 The client retains the transient service result with `Type=exec` and `RemainAfterExit=yes`, reads its exit status, then stops and resets the unit. It checks both the uploaded binary checksum and version before starting the service ([ADR 0029](ADR.md#0029-verify-deployment-uploads-and-retain-the-activation-result)).
 
-Each detached operation records its random request id in state; the CLI confirms only its own request and a fresh nonce. A saved plan is compared again before preparation, and its expected current id is checked under the activator lock. `--yes` only skips local approval. See [ADR 0031](ADR.md#0031-bind-activation-confirmation-and-saved-plans-to-one-request).
+Each detached operation records its random request id in state; the CLI confirms only its own request and a fresh nonce. The CLI compares a saved plan before preparation. After recovery and before installing secrets, the activator checks both the expected current ID and the saved plan's `-expected-baseline` under lock. This optional argument is the SHA-256 digest of the sorted JSON map of server HMAC fingerprints for the desired tools. Missing files are omitted and a first deployment uses the digest of `{}`. A mismatch returns internal exit 9, which the CLI reports as exit 1 with instructions to replan. `--yes` only skips local approval. See [ADR 0031](ADR.md#0031-bind-activation-confirmation-and-saved-plans-to-one-request).
 
 The confirmation must come over a **new** SSH connection: it proves that the user can still reach the server after the change, which is what protects against a change that blocks SSH.
+
+After confirmation, the activator records `pending_generation` in `state.json` before creating the next numbered link. It then atomically moves `current`. A failed rollback retains the journal, base and pending number for retry. Recovery of an uncommitted transaction only unlinks the recorded number if its target matches the candidate. Without a pending number it keeps all numbered links. See [ADR 0068](ADR.md#0068-guard-generation-recovery-rollback-and-saved-plans-under-lock).
 
 ### 8.2 The lock
 
@@ -428,7 +430,7 @@ An exclusive `flock` on `/var/lib/olympus/lock`, held by the activator process f
 ### 8.3 Rollback
 
 - **Automatic** (health failure or confirm timeout): the activator restores the secret values the failed transaction replaced, recreates exactly the previous generation's tools whose values it restored, then runs steps 4–5 for the previous generation, with its manifest and secrets fingerprints, and exits with status 3. If restoring the previous values fails, it takes the project down with orphan removal and exits with status 5 instead, because the failed generation may still hold the new values. If there is no previous generation (first deploy), it runs `docker compose down --remove-orphans` for the project and leaves no `current`.
-- **`rollback` command:** the activator re-activates the generation before `current`, with the same health checks and the same confirm-or-revert protection.
+- **`rollback` command:** the activator re-activates the generation before `current`, with the same health checks and the same confirm-or-revert protection. Before starting Compose it verifies each stored `/opencode/opencode.json` suffix match against the manifest digest and requires a nonblank string `$schema`. A manual rollback fails closed if this check fails.
 - Data volumes are never touched by a rollback.
 
 ### 8.4 Secrets

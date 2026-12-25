@@ -3,6 +3,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,17 @@ func TestLabDeploy(t *testing.T) {
 	}
 	makeGeneration := func(marker string) *generation.Generation {
 		g := &generation.Generation{Manifest: generation.Manifest{Version: 1, Olym: eval.Version, Inputs: map[string]string{"lab": marker}, Tools: map[string]generation.Tool{"tiny": {Hash: generation.Hash([]byte("tiny")), Image: image, Files: map[string]string{}}}}, Files: map[string][]byte{"compose.yaml": []byte("services:\n  tiny:\n    image: " + image + "\n    command: [sleep, '3600']\n")}}
+		// A legacy OpenCode config in the store, never executed by the fixture.
+		if marker == "first" {
+			const path = "/root/.config/opencode/opencode.json"
+			body := []byte(`{"auth":"{env:LAB_CREDENTIAL}"}`)
+			tool := g.Manifest.Tools["tiny"]
+			tool.Hash = generation.Hash(body)
+			tool.Files[path] = generation.Hash(body)
+			tool.Secrets = []string{"model"}
+			g.Manifest.Tools["tiny"] = tool
+			g.Files["store/"+tool.Hash+"/files"+path] = body
+		}
 		if e := g.Finish(); e != nil {
 			t.Fatal(e)
 		}
@@ -83,9 +95,13 @@ func TestLabDeploy(t *testing.T) {
 	if err = c.UploadGeneration(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if err = c.SendSecrets(ctx, first.Manifest, map[string]ToolSecrets{}); err != nil {
-		t.Fatal(err)
+	send := func(value string) {
+		t.Helper()
+		if err := c.SendSecrets(ctx, first.Manifest, map[string]ToolSecrets{"tiny": {Secrets: map[string]string{"model": value}}}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	send("OLYM_SENTINEL_initial")
 	if code, e := c.Activate(ctx, first.Manifest.ID); e != nil || code != 0 {
 		t.Fatalf("first activation: %d %v", code, e)
 	}
@@ -98,6 +114,7 @@ func TestLabDeploy(t *testing.T) {
 	if err = c.UploadGeneration(ctx, second); err != nil {
 		t.Fatal(err)
 	}
+	reconnect := c.Reconnect
 	c.Reconnect = func() (Connection, error) { return nil, errors.New("simulated client disconnect") }
 	if code, e := c.Activate(ctx, second.Manifest.ID); code != 3 || e == nil {
 		t.Fatalf("unconfirmed activation: %d %v", code, e)
@@ -119,4 +136,55 @@ func TestLabDeploy(t *testing.T) {
 		t.Fatal("rollback did not preserve current")
 	}
 	t.Log("second activation was never confirmed; server rolled back autonomously")
+	c.Reconnect = reconnect
+
+	_, baseline, err := c.SecretState(ctx, []string{"tiny"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ExpectedCurrent = &first.Manifest.ID
+	c.ExpectedBaseline, err = activate.BaselineDigest(baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send("OLYM_SENTINEL_rotated")
+	if code, err := c.Activate(ctx, first.Manifest.ID); err != nil || code != 0 {
+		t.Fatalf("matching saved baseline: %d %v", code, err)
+	}
+	send("OLYM_SENTINEL_stale")
+	if code, err := c.Activate(ctx, first.Manifest.ID); code != 1 || !errors.Is(err, activate.ErrBaselineChanged) {
+		t.Fatalf("stale saved baseline: %d %v", code, err)
+	}
+	c.ExpectedBaseline = ""
+	if err := c.SendSecrets(ctx, second.Manifest, map[string]ToolSecrets{}); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := c.Activate(ctx, second.Manifest.ID); err != nil || code != 0 {
+		t.Fatalf("confirmed second manifest: %d %v", code, err)
+	}
+	if code, err := c.Rollback(ctx); code != 1 || err == nil || !errors.Is(c.CheckRollback(ctx), activate.ErrUnsafeOpenCode) {
+		t.Fatalf("expected pre-guard OpenCode rollback refusal, got %d %v", code, err)
+	}
+
+	// Reproduce a failed transaction after destroy retained all three links.
+	if _, err := c.Destroy(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := json.Marshal(activate.State{Version: 1, ID: second.Manifest.ID, Journal: true,
+		Status: activate.StatusRollbackFailed, PendingGeneration: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.run(ctx, []string{"install", "-m", "0600", "/dev/stdin", root + "/state.json"}, bytes.NewReader(journal)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.run(ctx, []string{"ln", "-s", "../store/gen-" + second.Manifest.ID, root + "/generations/4"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GC(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if links, err := c.run(ctx, []string{"ls", "-1", root + "/generations"}, nil); err != nil || string(links) != "1\n2\n3\n" {
+		t.Fatalf("recovered links = %q, %v, want only 1 through 3", links, err)
+	}
 }

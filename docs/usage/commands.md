@@ -159,6 +159,8 @@ Restores the previous generation with health checks and SSH confirmation. When t
 
 Secret values are not versioned per generation. Current secrets stay active. To revert a rotation, update `.env` and run `olym apply`. If secret names or environment mappings differ, rollback refuses to proceed. If store entries are missing, rollback lists them. In either case, apply the `stack.yaml` and `stack.lock` that produced the older generation.
 
+Older OpenCode configurations can write expanded credentials to disk. If rollback cannot verify the previous configuration’s `$schema` guard, it stops before starting containers. Correct the configuration and run `olym apply` with the updated CLI. Rotate any tokens that may already have been exposed.
+
 ### Usage
 
 ```sh

@@ -86,6 +86,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | Another `apply`, `rollback` or `gc` is running | Fail with who holds the lock and since when |
 | Someone edited a tool's config file in the server store | `plan` reports drift; `apply` refuses to overwrite the store entry because running containers may mount it. It asks the operator to restore or remove the entry before retrying ([ADR 0063](../ADR.md#0063-harden-generation-and-activation-from-the-pre-v1-review)) |
 | The detached activator dies before confirmation, or an unconfirmed journal is past its deadline | `status` and `status --json` report the interruption even with no current generation. They do not recover it; the next server write that takes the lock reverts it if still unfinished |
+| Interrupted publish after rollback or keep-data destroy | Preserve confirmed history, including links above the base. Remove only the journaled pending link if its target matches. Retry failed rollbacks with the same metadata. Keep every link for legacy journals. |
 | First `apply` on a server (no generations yet) | A failure leaves no current generation; containers that started are removed, even when restoring the previous secret files also fails (then the project is taken down and the run reports exit 5) |
 | Tool needs an interactive login (Claude Code, Codex) | If the recipe takes provider keys (secrets delivered as `*_API_KEY`) and the stack gives none, `plan` and `apply` warn, without blocking, that the tool will start logged out until someone logs in interactively ([ADR 0065](../ADR.md#0065-treat-api-key-secrets-as-the-provider-login)) |
 | Telegram token valid but `allow` is empty | Fail; an open bot lets anyone run the agent |
@@ -95,6 +96,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | Case | Intended behaviour |
 | --- | --- |
 | The current or target generation changes after the numbered rollback prompt | Compare both numbers under lock before starting Compose. Refuse the stale approval and ask the operator to rerun `olym rollback`. |
+| Previous OpenCode config lacks a verified nonblank `$schema` string | Refuse manual rollback before Compose. Advise a corrected apply and rotation of any exposed tokens. |
 | `rollback` with no previous generation | Fail; say there is nothing to roll back to |
 | `rollback` to a generation whose store entries `gc` deleted | Fail before changing anything; name every missing store entry and its tool; suggest re-applying the `stack.yaml` and `stack.lock` that produced that generation |
 | The activator returns malformed or log-contaminated GC output | Fail in both human and JSON modes. Keep stdout empty and omit the response from the diagnostic. |
@@ -116,7 +118,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | Case | Intended behaviour |
 | --- | --- |
 | Desired generation, current id, SSH target or secret fingerprints changed after saving a plan | Refuse before server preparation; ask the operator to run plan again |
-| Current changes after approval but before activation | Refuse under the activator lock |
+| Current changes after approval, or a secret rotation leaves the manifest ID unchanged after saved-plan validation | Recheck current and the saved plan’s server fingerprints under lock. Refuse before installing secrets or running Compose. |
 | Concurrent apply uploads secrets | Unique root-only payload per request; a contender cannot replace another payload or confirm another request |
 | Secret installation fails after earlier tools were replaced | Restore earlier tools and fingerprints before returning; return exit 5 if restoration itself fails |
 | Confirmation arrives at or after its deadline | Refuse it; never extend the deadline |

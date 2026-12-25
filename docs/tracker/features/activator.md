@@ -4,6 +4,16 @@
 - **Milestone:** M1
 - **Plan:** [plans/v1.md](../../plans/v1.md)
 
+## Pre-deployment review D1–D3 · 2026-12-25
+
+[ADR 0068](../../ADR.md#0068-guard-generation-recovery-rollback-and-saved-plans-under-lock) amends the activation protocol. All three fixes passed focused regression checks.
+
+- **D1, High.** Publish journals the exact pending number before linking. Both recovery paths check the link target. Failed rollbacks retain the transaction metadata. Tests preserve generations 1–5 with current at 3, after keep-data destroy, on a failed rollback retry, and with a legacy journal. An old journal can leave a link behind when ownership is unknown.
+- **D2, High.** Manual rollback and the read-only diagnostic use the confined, digest-verified store reader. Linux tests refused missing and blank OpenCode `$schema` values without changing the store, journal, current or Compose calls. Guarded and unrelated configs rolled back successfully. The CLI maps a fixed diagnostic to reapply and rotation guidance.
+- **D3, Medium.** A saved plan sends only a digest of the approved server HMAC fingerprints. A first deploy and a matching rotation passed. A competing rotation with the same manifest ID caused the stale request to fail before replacing credentials or starting Compose. Its staged payload was removed. Internal exit 9 maps to public exit 1.
+- **Verification.** On macOS arm64 with Go 1.27.3, build, both vet modes, uncached full tests, uncached short race tests, formatting, both whole-tree lint modes (v2.15.0, zero issues), links, tracker JSON and diff checks passed on the branch based on `9521836`. The full activator package also passed in a network-isolated Linux arm64 container. Docker Desktop was returned to its stopped state.
+- **Limits.** Extended `TestLabDeploy` compiled and skipped without a configured disposable QEMU guest. No live VPS or external security scan ran. Operators must rotate any previously exposed OpenCode credentials.
+
 ## Issue #89 · Hardening init, GC, secret rollback, and recreate · 2026-12-25
 
 - `<tool>-init` now writes all managed configs, copied skills, and the skill ledger atomically via `atomic_copy` (sibling `.olympus-tmp-<base>` + `mv -f`, symlink-checked via `check_path`, rejecting directory targets and cleaning up temp files on failure).
@@ -14,7 +24,7 @@
 
 ## Issue #83 · Activation crash windows · 2026-12-24
 
-- Failed `publish` removes its numbered link when `current` cannot be updated. Recovery removes all generation links newer than the journal base before closing the transaction.
+- Failed `publish` removes its numbered link when `current` cannot be updated. The original cleanup used the journal base as a cutoff. ADR 0068 replaces that cutoff with an exact pending number.
 - Revert teardown now removes `current` only after Compose down succeeds, and leaves the journal open whenever teardown or current cleanup fails. Failed reactivation also tears down the failed project before recording `rollback_failed`.
 - Status JSON includes `recovery_required`; `status` continues to report abandoned `activating`, `awaiting-confirm`, and `rollback_failed` journals. `apply` checks that field before the unchanged-generation shortcut and reaches activator recovery when needed. ADR 0064 records the status contract.
 - Table-driven status and CLI coverage plus activator regressions cover failed publish cleanup, generation pruning, failed teardown retryability, and successful teardown after a failed reactivation. `go test ./internal/activate/... ./internal/cli/... -count=1` passed.

@@ -80,3 +80,10 @@ func TestDiskFullReachesTheOperator(t *testing.T) {
 		})
 	}
 }
+
+func TestServerExitStaleBaseline(t *testing.T) {
+	var stderr bytes.Buffer
+	if got := serverExit(activate.ErrBaselineChanged, &stderr); got != 9 || !strings.Contains(stderr.String(), "olym plan") {
+		t.Errorf("got %d, %q, want internal exit 9 with replan guidance", got, &stderr)
+	}
+}

@@ -83,7 +83,7 @@
       "status": "done",
       "file": "features/activator.md",
       "updated": "2026-12-25",
-      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery prunes unconfirmed generation links, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Issue #88 builds missing images in one Compose call, makes health checks fail fast and probes status concurrently. Edge-case gaps closed on 2026-12-25: login warning in plan (ADR 0065), missing store entries named by rollback, kept volumes listed by destroy, disk-full reason reported. Issue #89 (ADR 0066) hardened <tool>-init with atomic sibling writes, made GC unlink generation symlinks before store deletion, added 15-minute backward clock-skew grace in recent(), added GC pruning for removed-tool secrets, old logs, and unused olympus/* built images (A11), enforced SecretEnvs rollback compatibility, and added --remove-orphans to Recreate. Full offline unit and race validation passed on macOS; QEMU lab verification is delegated to the coordinator."
+      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery removes only the journaled pending link, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Issue #88 builds missing images in one Compose call, makes health checks fail fast and probes status concurrently. Edge-case gaps closed on 2026-12-25: login warning in plan (ADR 0065), missing store entries named by rollback, kept volumes listed by destroy, disk-full reason reported. Issue #89 (ADR 0066) hardened <tool>-init with atomic sibling writes, made GC unlink generation symlinks before store deletion, added 15-minute backward clock-skew grace in recent(), added GC pruning for removed-tool secrets, old logs, and unused olympus/* built images (A11), enforced SecretEnvs rollback compatibility, and added --remove-orphans to Recreate. ADR 0068 preserves retained history and failed rollback metadata, refuses unsafe OpenCode rollback, and checks saved-plan secret baselines under lock. QEMU verification of these changes is pending."
     },
     "recipe-format": {
       "status": "done",
@@ -215,6 +215,7 @@
     "ADR 0061 resolve platforms for digest-pinned images on update",
     "ADR 0065 treat API key secrets as the provider login",
     "ADR 0066 harden init writes, GC lifecycle, secret mappings, preflight, and recipe defaults",
-    "ADR 0067 stream deploy progress, surface operational status, auto-wire channel token secrets, and unify CLI ergonomics"
+    "ADR 0067 stream deploy progress, surface operational status, auto-wire channel token secrets, and unify CLI ergonomics",
+    "ADR 0068 guard generation recovery, rollback and saved plans under lock"
   ]
 }

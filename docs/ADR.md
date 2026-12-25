@@ -73,6 +73,7 @@ New ADRs go at the end, take the next number and follow the [template](#template
 | [0065](#0065-treat-api-key-secrets-as-the-provider-login) | Treat API key secrets as the provider login | Accepted |
 | [0066](#0066-harden-init-writes-gc-lifecycle-secret-mappings-preflight-and-recipe-defaults) | Harden init writes, GC lifecycle, secret mappings, preflight, and recipe defaults | Accepted, amends 0036, 0044, 0045 and 0063 |
 | [0067](#0067-stream-deploy-progress-surface-operational-status-auto-wire-channel-token-secrets-and-unify-cli-ergonomics) | Stream deploy progress, surface operational status, auto-wire channel token secrets, and unify CLI ergonomics | Accepted, amends 0039, 0062 and 0064 |
+| [0068](#0068-guard-generation-recovery-rollback-and-saved-plans-under-lock) | Guard generation recovery, rollback and saved plans under lock | Accepted, amends 0031, 0063 and 0067 |
 
 ## 0001. Record architecture decisions as ADRs in this repo
 
@@ -2067,6 +2068,29 @@ A three-member UX Council (Claude, Codex, and Gemini Neon) walked through the fu
 - **Add `olym logs`, `olym exec`, or `olym tunnel` subcommands in v1:** expands the CLI surface and SSH PTY/port-forwarding attack surface beyond v1 scope; printing copyable `ssh` and `docker compose` commands solves the Day-2 handoff immediately with zero new runtime surface.
 - Holding the server lock while waiting for an operator would block other deployments indefinitely. Checking the approved numbers after acquiring the lock lets other operations finish and makes stale approvals fail safely.
 - **Version secret values per generation on the server for rollback:** would store historical plaintext secrets on disk long after rotation, expanding secret exposure; documenting and stating clearly on rollback that secret values are not versioned preserves rule A1/A5 while eliminating false confidence.
+
+## 0068. Guard generation recovery, rollback and saved plans under lock
+
+- **Status:** Accepted, amends 0031, 0063 and 0067
+- **Date:** 2026-12-25
+
+### Context
+
+Rollback can leave confirmed generations above `current`, and destroy can retain them with no `current`. Stored OpenCode configs may predate the evaluator's secret rewrite guard. A competing secret rotation can leave the current manifest ID unchanged.
+
+### Decision
+
+- Journal the exact `pending_generation` before creating its link. Preserve the journal on `rollback_failed`. Before commit, recovery may unlink only that number after checking its target.
+- Refuse manual rollback if a stored OpenCode config cannot be verified or lacks a nonblank string `$schema`. Inspect the immutable store under lock and reuse the check for CLI diagnostics.
+- For saved plans, recheck a SHA-256 digest of the approved server fingerprint map under the activation lock before installing secrets. Keep the existing manifest ID check.
+
+### Consequences
+
+Legacy journals may leave an orphan link because their ownership is unknown. Operators must reapply older OpenCode configurations with a fixed evaluator and regenerate stale plans. The saved plan format and public exit codes stay unchanged.
+
+### Alternatives considered
+
+A cutoff at `base` discards confirmed history. Patching stored configs breaks their content hashes. A client-only fingerprint check leaves a race before the activator acquires the lock.
 
 ## Template
 

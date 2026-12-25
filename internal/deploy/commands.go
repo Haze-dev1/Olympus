@@ -74,12 +74,17 @@ func (c *Client) RollbackTarget(ctx context.Context) (current, target int) {
 	return current, target
 }
 
-// CheckRollback returns an *activate.MissingStoreError when store entries of
-// the previous generation are gone, and nil when nothing is known to be missing.
+// CheckRollback explains known store and OpenCode rollback refusals.
 func (c *Client) CheckRollback(ctx context.Context) error {
 	b, err := c.run(ctx, []string{c.binary, "rollback", "--server", "-check"}, nil)
+	if err != nil {
+		return nil
+	}
+	if strings.TrimSpace(string(b)) == `"unsafe_opencode"` {
+		return activate.ErrUnsafeOpenCode
+	}
 	var missing activate.MissingStoreError
-	if err != nil || json.Unmarshal(b, &missing) != nil || len(missing.Entries) == 0 {
+	if json.Unmarshal(b, &missing) != nil || len(missing.Entries) == 0 {
 		return nil
 	}
 	return &missing

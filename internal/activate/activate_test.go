@@ -957,7 +957,7 @@ func TestPublishRemovesGenerationWhenCurrentCannotBePointed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "keep"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.publish(id); err == nil {
+	if _, err := f.publish(State{Version: 1, ID: id, Status: StatusAwaiting, Journal: true}); err == nil {
 		t.Fatal("publish succeeded with an invalid temporary current path")
 	}
 	if exists(filepath.Join(f.Root, "generations", "1")) {
@@ -1009,30 +1009,79 @@ func TestFailedReactivationTakesDownAndRemovesCurrent(t *testing.T) {
 	if got := f.runner.count("down"); got != 1 {
 		t.Errorf("down calls = %d, want 1", got)
 	}
-	if got := f.mustState(t).Status; got != StatusRollbackFailed {
-		t.Errorf("journal status = %q, want %q", got, StatusRollbackFailed)
+	if got := f.mustState(t); got.Status != StatusRollbackFailed || !got.Journal || got.Base != 1 {
+		t.Fatalf("got %+v, want failed rollback with base 1", got)
+	}
+	if err := f.recoverInterrupted(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.generations(); err != nil || !slices.Equal(got, []int{1}) {
+		t.Fatalf("generations = %v, %v, want retained generation 1", got, err)
 	}
 }
 
-func TestInterruptedRecoveryRemovesGenerationsAboveBase(t *testing.T) {
-	f := newFixture(t)
-	base := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
-	f.activate(t, base)
-	candidate := f.addGeneration(t, "gen2", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
-	if err := f.ensureRoot(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join("..", "store", "gen-"+candidate), filepath.Join(f.Root, "generations", "2")); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.writeState(State{Version: 1, ID: candidate, Status: StatusAwaiting, Journal: true, Base: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.recoverInterrupted(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if exists(filepath.Join(f.Root, "generations", "2")) {
-		t.Fatal("generation above the journal base survived recovery")
+func TestInterruptedRecoveryPreservesHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		destroy, legacy, failed bool
+	}{
+		{name: "after rollback"},
+		{name: "retry failed rollback", failed: true},
+		{name: "after destroy", destroy: true},
+		{name: "legacy journal", legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tools := map[string]generation.Tool{"observatory": tool()}
+			for i := range 5 {
+				f.activate(t, f.addGeneration(t, fmt.Sprint(i), tools, "services: {}\n"))
+			}
+			if err := f.pointCurrent(3); err != nil {
+				t.Fatal(err)
+			}
+			if tc.destroy {
+				if err := f.Destroy(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A secret-only activation can even reuse a confirmed manifest ID.
+			id := generation.Hash([]byte("4"))
+			if err := f.begin(id); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.legacy {
+				// Reconstruct the crash between creating link 6 and moving current.
+				if _, err := f.publish(f.mustState(t)); err != nil {
+					t.Fatal(err)
+				}
+				if tc.destroy {
+					if err := f.removeCurrent(); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := f.pointCurrent(3); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.failed {
+				f.finish(id, StatusRollbackFailed)
+				if got := f.mustState(t); !got.Journal || got.Base != 3 || got.PendingGeneration != 6 {
+					t.Fatalf("rollback failed journal = %+v, want base 3 and pending 6", got)
+				}
+			}
+			if err := f.recoverInterrupted(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := f.generations(); err != nil || !slices.Equal(got, []int{5, 4, 3, 2, 1}) {
+				t.Fatalf("generations = %v, %v, want 5 through 1", got, err)
+			}
+			if tc.destroy {
+				if exists(f.currentLink()) {
+					t.Fatal("recovery restored current after destroy")
+				}
+			} else if got := readlink(t, f.currentLink()); got != "generations/3" {
+				t.Fatalf("current = %q, want generations/3", got)
+			}
+		})
 	}
 }
 
@@ -1793,5 +1842,50 @@ func TestRollbackRefusesChangedGenerations(t *testing.T) {
 				t.Errorf("got state %+v and %d Compose calls, want %+v and %d calls", got, len(f.runner.calls()), before, calls)
 			}
 		})
+	}
+}
+
+func TestActivateSavedPlanBaseline(t *testing.T) {
+	f := newFixture(t)
+	id := f.addGeneration(t, "same", map[string]generation.Tool{"demo": tool("model"), "empty": tool(), "missing": tool()}, "services: {}\n")
+	f.ExpectedCurrent = new(string)
+	f.Payload = "secrets-" + strings.Repeat("a", 32) + ".incoming"
+	digest := func(baseline map[string]map[string]string) string {
+		t.Helper()
+		got, err := BaselineDigest(baseline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	f.ExpectedBaseline = digest(nil)
+	writePayload(t, f.PayloadPath(), `{"version":1,"tools":{"demo":{"secrets":{"model":"old"}},"empty":{}}}`)
+	f.activate(t, id)
+
+	// Both clients approved the same manifest and server fingerprints.
+	f.ExpectedCurrent = &id
+	fp, err := readFingerprints(filepath.Join(f.secretsDir("demo"), "fingerprints.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ExpectedBaseline = digest(map[string]map[string]string{"empty": {}, "demo": fp})
+	writePayload(t, f.PayloadPath(), `{"version":1,"tools":{"demo":{"secrets":{"model":"newer"}}}}`)
+	f.activate(t, id)
+
+	before, calls := f.mustState(t), len(f.runner.calls())
+	writePayload(t, f.PayloadPath(), `{"version":1,"tools":{"demo":{"secrets":{"model":"stale"}}}}`)
+	result := make(chan error, 1)
+	go func() { result <- f.Activate(t.Context(), id) }()
+	if err := f.wait(t, result); !errors.Is(err, ErrBaselineChanged) {
+		t.Fatalf("got %v, want stale baseline refusal", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(f.secretsDir("demo"), "model")); err != nil || string(got) != "newer" {
+		t.Fatal("stale plan overwrote the newer credential")
+	}
+	if f.mustState(t) != before || readlink(t, f.currentLink()) != "generations/2" || len(f.runner.calls()) != calls {
+		t.Fatal("stale plan changed the journal, current or containers")
+	}
+	if exists(f.PayloadPath()) {
+		t.Fatal("stale request payload survived refusal")
 	}
 }
