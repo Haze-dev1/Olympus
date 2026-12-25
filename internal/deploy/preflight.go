@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -9,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/Haze-dev1/Olympus/internal/activate"
-	"github.com/Haze-dev1/Olympus/internal/remote"
 	"github.com/Haze-dev1/Olympus/internal/schema"
 )
 
@@ -84,20 +84,18 @@ func (c *Client) Preflight(ctx context.Context, req PreflightRequest) (Preflight
 	var report PreflightReport
 	var problems, warnings []string
 
-	out, err := c.run(ctx, []string{"cat", "/etc/os-release"}, nil)
-	if err != nil {
-		return report, err
-	}
-	if _, err = remote.ParseOSRelease(out); err != nil {
+	if _, err := c.serverOS(ctx); err != nil {
+		if _, ok := errors.AsType[*CommandError](err); ok {
+			return report, err
+		}
 		// Nothing else can be trusted on a system Olympus does not support.
 		return report, &PreflightError{Problems: []string{err.Error()}}
 	}
 
-	out, err = c.run(ctx, []string{"uname", "-m"}, nil)
+	machine, err := c.serverMachine(ctx)
 	if err != nil {
 		return report, err
 	}
-	machine := strings.TrimSpace(string(out))
 	arch, supported := architectures[machine]
 	report.Arch = arch
 	if !supported {
@@ -117,7 +115,7 @@ func (c *Client) Preflight(ctx context.Context, req PreflightRequest) (Preflight
 		}
 	}
 
-	out, err = c.run(ctx, []string{"cat", "/proc/meminfo"}, nil)
+	out, err := c.run(ctx, []string{"cat", "/proc/meminfo"}, nil)
 	if err != nil {
 		warnings = append(warnings, "cannot read server memory; skipped the minimum-memory check")
 	} else if total, ok := parseMemTotal(out); ok {

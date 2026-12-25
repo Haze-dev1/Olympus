@@ -180,6 +180,10 @@ func ReadCurrent(ctx context.Context, r Reader, root bool) (generation.Manifest,
 	if err != nil || generation.Hash(encoded) != m.ID {
 		return m, nil, fmt.Errorf("current manifest hash mismatch")
 	}
+	storeFile := func(tool, file string) string {
+		return path.Join("/var/lib/olympus/store", m.Tools[tool].Hash, "files", strings.TrimPrefix(file, "/"))
+	}
+	var files []string
 	for _, n := range schema.Keys(m.Tools) {
 		if !stack.ValidName(n) {
 			return m, nil, fmt.Errorf("invalid manifest tool name")
@@ -187,26 +191,31 @@ func ReadCurrent(ctx context.Context, r Reader, root bool) (generation.Manifest,
 		if !hashPattern.MatchString(m.Tools[n].Hash) {
 			return m, nil, fmt.Errorf("invalid manifest tool hash")
 		}
-		actual[n] = map[string]string{}
 		for _, f := range schema.Keys(m.Tools[n].Files) {
 			if !recipe.CleanAbsolute(f) || f == "/" || strings.ContainsAny(f, "\x00\r\n\x1b") || !hashPattern.MatchString(m.Tools[n].Files[f]) {
 				return m, nil, fmt.Errorf("invalid manifest file")
 			}
-			file := path.Join("/var/lib/olympus/store", m.Tools[n].Hash, "files", strings.TrimPrefix(f, "/"))
-			b, err := run("sha256sum", "--", file)
-			if err != nil {
-				_, missingErr := run("test", "-e", file)
-				_, symlinkErr := run("test", "-L", file)
-				if isAbsent(missingErr) && isAbsent(symlinkErr) {
-					continue
-				}
+			files = append(files, storeFile(n, f))
+		}
+	}
+	sums, err := remote.SHA256Sums(ctx, func(_ context.Context, args []string) ([]byte, error) { return run(args...) }, files)
+	if err != nil {
+		return m, nil, fmt.Errorf("cannot hash current generation files")
+	}
+	for _, n := range schema.Keys(m.Tools) {
+		actual[n] = map[string]string{}
+		for _, f := range schema.Keys(m.Tools[n].Files) {
+			file := storeFile(n, f)
+			if sum, ok := sums[file]; ok {
+				actual[n][f] = "sha256-" + sum
+				continue
+			}
+			// Only a file that is really gone counts as drift.
+			_, missingErr := run("test", "-e", file)
+			_, symlinkErr := run("test", "-L", file)
+			if !isAbsent(missingErr) || !isAbsent(symlinkErr) {
 				return m, nil, fmt.Errorf("cannot hash current generation file")
 			}
-			fields := strings.Fields(string(b))
-			if len(fields) < 1 || !hashPattern.MatchString("sha256-"+fields[0]) {
-				return m, nil, fmt.Errorf("invalid server file hash")
-			}
-			actual[n][f] = "sha256-" + fields[0]
 		}
 	}
 	return m, actual, nil

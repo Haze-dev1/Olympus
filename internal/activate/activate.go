@@ -744,7 +744,7 @@ func restoredTools(bk *secretsBackup, prev target) []string {
 }
 
 // healthy runs every declared health check in parallel, each with its own
-// timeout, and reports all failures.
+// timeout. The first failure stops the others and is the one reported.
 func (a *Activator) healthy(ctx context.Context, t target) error {
 	if a.Health == nil {
 		return errors.New("activate: no health source")
@@ -753,12 +753,8 @@ func (a *Activator) healthy(ctx context.Context, t target) error {
 	if err != nil {
 		return fmt.Errorf("health checks for %s: %w", t.id, err)
 	}
-	type result struct {
-		tool string
-		err  error
-	}
-	var pending int
-	results := make(chan result, len(specs))
+	// Reject every bad check before any goroutine starts.
+	var tools []string
 	for _, tool := range schema.Keys(t.manifest.Tools) {
 		spec, ok := specs[tool]
 		if !ok {
@@ -767,29 +763,32 @@ func (a *Activator) healthy(ctx context.Context, t target) error {
 		if err := spec.validate(); err != nil {
 			return fmt.Errorf("tool %q: %w", tool, err)
 		}
-		if a.Checker == nil {
-			return errors.New("activate: no health checker")
+		tools = append(tools, tool)
+	}
+	if len(tools) > 0 && a.Checker == nil {
+		return errors.New("activate: no health checker")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan error, len(tools))
+	for _, tool := range tools {
+		go func() {
+			err := a.waitHealthy(ctx, t, tool, specs[tool])
+			if err != nil {
+				err = fmt.Errorf("health check failed (%s): %w", tool, err)
+			}
+			results <- err
+		}()
+	}
+	// Wait for the cancelled checks too, so none outlives this activation step.
+	var failure error
+	for range tools {
+		if err := <-results; err != nil && failure == nil {
+			failure = err
+			cancel()
 		}
-		pending++
-		go func(tool string, spec Health) {
-			results <- result{tool, a.waitHealthy(ctx, t, tool, spec)}
-		}(tool, spec)
 	}
-	var failed []result
-	for i := 0; i < pending; i++ {
-		if r := <-results; r.err != nil {
-			failed = append(failed, r)
-		}
-	}
-	if len(failed) == 0 {
-		return nil
-	}
-	sort.Slice(failed, func(i, j int) bool { return failed[i].tool < failed[j].tool })
-	names := make([]string, len(failed))
-	for i, r := range failed {
-		names[i] = r.tool
-	}
-	return fmt.Errorf("%d of %d health checks failed (%s): %w", len(failed), pending, strings.Join(names, ", "), failed[0].err)
+	return failure
 }
 
 // waitHealthy polls one tool every RetryInterval until it passes or its

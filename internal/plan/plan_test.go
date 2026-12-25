@@ -94,7 +94,7 @@ func (f *fakeReader) Run(_ context.Context, args []string, _ io.Reader) ([]byte,
 		if !strings.Contains(args[2], "/store/"+f.hash+"/files/a") {
 			f.t.Fatal(args)
 		}
-		return []byte(strings.TrimPrefix(f.hash, "sha256-") + "  file\n"), nil, nil
+		return []byte(strings.TrimPrefix(f.hash, "sha256-") + "  " + args[2] + "\n"), nil, nil
 	default:
 		f.t.Fatalf("unexpected command: %v", args)
 	}
@@ -124,6 +124,75 @@ func TestReadCurrent(t *testing.T) {
 	f.fail = true
 	if _, _, err := ReadCurrent(context.Background(), f, false); err == nil || strings.Contains(err.Error(), "sensitive") {
 		t.Fatal(err)
+	}
+}
+
+// batchReader serves one manifest and hashes every requested file except the
+// missing ones, which it reports the way sha256sum does.
+type batchReader struct {
+	manifest []byte
+	id, sum  string
+	missing  string
+	present  bool // the missing file exists but cannot be read
+	hashes   int
+}
+
+func (r *batchReader) Run(_ context.Context, args []string, _ io.Reader) ([]byte, []byte, error) {
+	switch args[0] {
+	case "readlink":
+		if args[1] == "--" {
+			return []byte("generations/1\n"), nil, nil
+		}
+		return []byte("/var/lib/olympus/store/gen-" + r.id + "\n"), nil, nil
+	case "head":
+		return r.manifest, nil, nil
+	case "test":
+		if r.present {
+			return nil, nil, nil
+		}
+		return nil, nil, exitCode(1)
+	}
+	r.hashes++
+	var out bytes.Buffer
+	var err error
+	for _, p := range args[2:] {
+		if strings.HasSuffix(p, r.missing) {
+			err = exitCode(1)
+			continue
+		}
+		fmt.Fprintf(&out, "%s  %s\n", r.sum, p)
+	}
+	return out.Bytes(), nil, err
+}
+
+func TestReadCurrentHashesInOneBatch(t *testing.T) {
+	hash := generation.Hash([]byte("contents"))
+	files := map[string]string{"/a": hash, "/dir/b c": hash, "/gone": hash}
+	g := generation.Generation{Manifest: generation.Manifest{Version: 1, Olym: "test", Tools: map[string]generation.Tool{
+		"one": {Hash: generation.Hash([]byte("one")), Files: files},
+		"two": {Hash: generation.Hash([]byte("two")), Files: map[string]string{"/a": hash}},
+	}}, Files: map[string][]byte{}}
+	if err := g.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	for _, unreadable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unreadable=%t", unreadable), func(t *testing.T) {
+			r := &batchReader{manifest: g.Files["manifest.json"], id: g.Manifest.ID, sum: strings.TrimPrefix(hash, "sha256-"), missing: "/gone", present: unreadable}
+			_, actual, err := ReadCurrent(t.Context(), r, true)
+			if r.hashes != 1 {
+				t.Errorf("got %d sha256sum commands, want 1", r.hashes)
+			}
+			if unreadable {
+				if err == nil {
+					t.Error("reported an unreadable file as drift")
+				}
+				return
+			}
+			want := map[string]map[string]string{"one": {"/a": hash, "/dir/b c": hash}, "two": {"/a": hash}}
+			if err != nil || !reflect.DeepEqual(actual, want) {
+				t.Errorf("got (%v, %v), want %v", actual, err, want)
+			}
+		})
 	}
 }
 

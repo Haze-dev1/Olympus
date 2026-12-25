@@ -12,9 +12,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -74,6 +77,51 @@ func (r Resolver) Resolve(ctx context.Context, ref string) (string, []string, er
 		return "", nil, err
 	}
 	return name + "@" + digest, platforms, nil
+}
+
+// maxResolves bounds concurrent registry lookups.
+const maxResolves = 4
+
+// Image is one resolved reference: the digest-pinned image and the
+// "os/architecture" pairs its index covers.
+type Image struct {
+	Pinned    string
+	Platforms []string
+}
+
+// ResolveAll resolves each distinct reference once, a few at a time. When
+// several fail it always reports the first in sorted order: lookups start in
+// that order, and a failure only stops later ones from starting.
+func (r Resolver) ResolveAll(ctx context.Context, refs []string) (map[string]Image, error) {
+	refs = slices.Compact(slices.Sorted(slices.Values(refs)))
+	images := make([]Image, len(refs))
+	errs := make([]error, len(refs))
+	var next atomic.Int64
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for range min(maxResolves, len(refs)) {
+		wg.Go(func() {
+			for !failed.Load() {
+				i := int(next.Add(1)) - 1
+				if i >= len(refs) {
+					return
+				}
+				images[i].Pinned, images[i].Platforms, errs[i] = r.Resolve(ctx, refs[i])
+				if errs[i] != nil {
+					failed.Store(true)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	resolved := make(map[string]Image, len(refs))
+	for i, ref := range refs {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		resolved[ref] = images[i]
+	}
+	return resolved, nil
 }
 
 // index fetches the manifest named by version (a tag or a pinned digest) and

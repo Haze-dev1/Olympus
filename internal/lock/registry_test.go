@@ -4,12 +4,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 const indexBody = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":123,"platform":{"architecture":"amd64","os":"linux"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","size":124,"platform":{"architecture":"arm64","os":"linux"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size":125,"platform":{"architecture":"unknown","os":"unknown"}}]}`
@@ -262,6 +266,76 @@ func TestUnsafeRegistryIP(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := unsafeRegistryIP(tt.ip); got != tt.want {
 				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveAll(t *testing.T) {
+	const body = `{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}}]}`
+	for _, tc := range []struct {
+		name    string
+		names   []string
+		missing string
+		wantErr string
+		want    int // distinct images resolved
+	}{
+		{name: "none"},
+		{name: "shared image", names: []string{"node", "node", "node"}, want: 1},
+		{name: "more than the limit", names: []string{"h", "a", "g", "b", "f", "c", "e", "d", "a"}, want: 8},
+		{name: "first failure in order wins", names: []string{"f", "e", "d", "c", "b", "a"}, missing: "bde", wantErr: "/b/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			requests := map[string]int{}
+			active, peak := 0, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				name := strings.Split(r.URL.Path, "/")[2]
+				mu.Lock()
+				requests[name]++
+				active++
+				peak = max(peak, active)
+				mu.Unlock()
+				time.Sleep(5 * time.Millisecond)
+				mu.Lock()
+				active--
+				mu.Unlock()
+				if tc.missing != "" && strings.Contains(tc.missing, name) {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", ociIndex)
+				fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+			host := hostOf(t, server.URL)
+			var refs []string
+			for _, name := range tc.names {
+				refs = append(refs, host+"/"+name+":1")
+			}
+			images, err := (Resolver{Scheme: "http"}).ResolveAll(t.Context(), refs)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got error %v, want one naming %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || len(images) != tc.want {
+				t.Fatalf("got %d images, error %v; want %d", len(images), err, tc.want)
+			}
+			for i, ref := range refs {
+				want := host + "/" + tc.names[i] + "@" + digestOf(body)
+				if got := images[ref]; got.Pinned != want || !slices.Equal(got.Platforms, []string{"linux/amd64"}) {
+					t.Errorf("%s resolved to %+v, want %s", ref, got, want)
+				}
+			}
+			for name, n := range requests {
+				if n != 1 {
+					t.Errorf("image %s was requested %d times, want 1", name, n)
+				}
+			}
+			if peak > maxResolves || tc.want > maxResolves && peak < 2 {
+				t.Errorf("peak concurrency was %d, want 2 to %d", peak, maxResolves)
 			}
 		})
 	}
