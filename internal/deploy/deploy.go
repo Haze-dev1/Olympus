@@ -58,11 +58,25 @@ type Client struct {
 	// development build without an embedded release checksum refuses to upload
 	// or run an activator unless this is set (security finding F3).
 	UnsafeDevActivator bool
+	// Progress, when set, receives short human-readable stage updates during
+	// long operations. Messages never include secret values or remote output.
+	Progress func(string)
 
 	// Server facts that cannot change during one connection.
 	osInfo         *remote.OS
 	machine        string
 	privilegeKnown bool
+	lastGeneration int
+}
+
+// LastGeneration returns the generation number recorded by the last successful
+// Activate or Rollback call, or 0 if unavailable.
+func (c *Client) LastGeneration() int { return c.lastGeneration }
+
+func (c *Client) report(msg string) {
+	if c.Progress != nil && msg != "" {
+		c.Progress(msg)
+	}
 }
 
 // Dial uses remote's host-key verification for both initial and confirm SSH.
@@ -99,6 +113,7 @@ func (c *Client) run(ctx context.Context, args []string, in io.Reader) ([]byte, 
 
 // PrepareServer refuses unsupported systems before making changes.
 func (c *Client) PrepareServer(ctx context.Context) error {
+	c.report("Checking server...")
 	osInfo, err := c.serverOS(ctx)
 	if err != nil {
 		return err
@@ -110,6 +125,7 @@ func (c *Client) PrepareServer(ctx context.Context) error {
 	_, dockerErr := c.run(ctx, []string{"docker", "info"}, nil)
 	_, composeErr := c.run(ctx, []string{"docker", "compose", "version"}, nil)
 	if dockerErr != nil && composeErr == nil {
+		c.report("Starting Docker daemon...")
 		if _, err = c.run(ctx, []string{"systemctl", "enable", "--now", "docker"}, nil); err != nil {
 			return err
 		}
@@ -118,6 +134,7 @@ func (c *Client) PrepareServer(ctx context.Context) error {
 		}
 	}
 	if composeErr != nil {
+		c.report("Installing Docker and Compose...")
 		arch, err := c.run(ctx, []string{"dpkg", "--print-architecture"}, nil)
 		if err != nil {
 			return err
@@ -225,6 +242,7 @@ func (c *Client) UploadGeneration(ctx context.Context, g *generation.Generation)
 			return errors.New("deploy: undeclared generation file")
 		}
 	}
+	c.report("Uploading generation...")
 	for _, hash := range schema.Keys(entries) {
 		if err := c.uploadEntry(ctx, hash, entries[hash]); err != nil {
 			return err
@@ -399,6 +417,7 @@ func (c *Client) UploadActivator(ctx context.Context, localPath string) error {
 		return errors.New("deploy: invalid activator version")
 	}
 	if c.VerifyActivator(ctx, localPath) != nil {
+		c.report("Uploading activator...")
 		if err := c.installActivator(ctx, localPath); err != nil {
 			return err
 		}
@@ -504,6 +523,7 @@ func (c *Client) SendSecrets(ctx context.Context, m generation.Manifest, tools m
 	if err != nil {
 		return err
 	}
+	c.report("Uploading secrets...")
 	c.payload = "secrets-" + suffix + ".incoming"
 	_, err = c.run(ctx, []string{"install", "-m", "0600", "/dev/stdin", root + "/" + c.payload}, bytes.NewReader(data))
 	return err
@@ -557,7 +577,14 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 	if _, err = c.run(ctx, args, nil); err != nil {
 		return 1, err
 	}
+	c.lastGeneration = 0
+	if command == "rollback" {
+		c.report("Starting rollback on server...")
+	} else {
+		c.report("Starting activation on server...")
+	}
 	confirmed := false
+	lastStep := ""
 	interval := c.PollInterval
 	if interval <= 0 {
 		interval = 200 * time.Millisecond
@@ -590,6 +617,7 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 			if e == nil && json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && state.Request == suffix {
 				switch state.Status {
 				case activate.StatusConfirmed:
+					c.lastGeneration = state.Generation
 					return 0, nil
 				case activate.StatusRolledBack:
 					return 3, errors.New("deploy: activation failed; server rolled back")
@@ -606,6 +634,12 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 			switch props["ExecMainStatus"] {
 			case "0":
 				if props["ExecMainCode"] == "1" {
+					if stateBytes, e := c.run(ctx, []string{"cat", root + "/state.json"}, nil); e == nil {
+						var state activate.State
+						if json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && state.Request == suffix {
+							c.lastGeneration = state.Generation
+						}
+					}
 					return 0, nil
 				}
 			case "3":
@@ -624,18 +658,26 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 		if !confirmed {
 			stateBytes, e := c.run(ctx, []string{"cat", root + "/state.json"}, nil)
 			var state activate.State
-			if e == nil && json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && (id == "" || state.ID == id) && state.Request == suffix && state.Status == activate.StatusAwaiting && state.Nonce != "" && state.Nonce != previous.Nonce && time.Now().Before(state.Deadline) {
-				delay = interval
-				fresh, e := c.Reconnect()
-				if e == nil {
-					args := []string{c.binary, "confirm", state.ID, state.Nonce}
-					if c.sudo {
-						args = remote.Sudo(args)
+			if e == nil && json.Unmarshal(stateBytes, &state) == nil && state.Version == 1 && state.Request == suffix {
+				if state.Step != "" && state.Step != lastStep {
+					lastStep = state.Step
+					if label := stepLabel(state.Step); label != "" {
+						c.report(label)
 					}
-					_, _, e = fresh.Run(ctx, args, nil)
-					_ = fresh.Close()
+				}
+				if (id == "" || state.ID == id) && state.Status == activate.StatusAwaiting && state.Nonce != "" && state.Nonce != previous.Nonce && time.Now().Before(state.Deadline) {
+					delay = interval
+					fresh, e := c.Reconnect()
 					if e == nil {
-						confirmed = true
+						args := []string{c.binary, "confirm", state.ID, state.Nonce}
+						if c.sudo {
+							args = remote.Sudo(args)
+						}
+						_, _, e = fresh.Run(ctx, args, nil)
+						_ = fresh.Close()
+						if e == nil {
+							confirmed = true
+						}
 					}
 				}
 			}
@@ -646,6 +688,25 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 		case <-time.After(delay):
 		}
 		delay = min(2*delay, maxDelay)
+	}
+}
+
+func stepLabel(step string) string {
+	switch step {
+	case activate.StepPulling:
+		return "Pulling container images..."
+	case activate.StepBuilding:
+		return "Building recipe images..."
+	case activate.StepStarting:
+		return "Starting containers..."
+	case activate.StepHealth:
+		return "Waiting for health checks..."
+	case activate.StepPostInstall:
+		return "Running post-install hooks..."
+	case activate.StepConfirm:
+		return "Confirming deployment over a fresh SSH connection..."
+	default:
+		return ""
 	}
 }
 

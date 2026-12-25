@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/Haze-dev1/Olympus/internal/activate"
@@ -35,6 +37,12 @@ func ask(prompt string, stderr io.Writer) bool {
 	fmt.Fprint(stderr, prompt+" [y/N] ")
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	return err == nil && strings.EqualFold(strings.TrimSpace(line), "y")
+}
+
+// isSignedReleaseBuild reports whether this binary is a release build with
+// embedded Linux activator checksums for both supported architectures.
+func isSignedReleaseBuild() bool {
+	return eval.Version != eval.DevelopmentVersion && deploy.ExpectedChecksum("amd64") != "" && deploy.ExpectedChecksum("arm64") != ""
 }
 
 // warnDevActivator warns the operator when running a development build without
@@ -129,8 +137,12 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 	wantFiles := plan.ToolFiles(g)
 	diff := plan.Compare(g.Manifest, current, actual, plan.FileContents{Want: wantFiles, Current: curFiles})
 	diff.SecretChanges(changed)
+	enrichPlanDetails(&diff, in)
 	fmt.Fprintf(out, "Plan: stack %q → %s\n", file, snapshot.Server)
 	diff.Print(out)
+	if preflight.DockerMissing {
+		fmt.Fprintln(out, "Note: Docker / Compose is not installed on the server; olym apply will install it.")
+	}
 	for _, warning := range append(preflight.Warnings, loginWarnings(in)...) {
 		fmt.Fprintln(out, "Warning:", warning)
 	}
@@ -168,6 +180,8 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 			return fail(errors.New("apply requires digest-pinned images; run olym check or olym update"))
 		}
 	}
+	c.Progress = func(msg string) { fmt.Fprintln(stderr, msg) }
+	started := time.Now()
 	if err = c.PrepareServer(ctx); err != nil {
 		return fail(err)
 	}
@@ -186,22 +200,40 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 	} else {
-		fmt.Fprintln(out, "Applied", g.Manifest.ID)
+		elapsed := formatElapsed(time.Since(started))
+		if gen := c.LastGeneration(); gen > 0 {
+			fmt.Fprintf(out, "Applied generation %d (%s) in %s.\n", gen, shortID(g.Manifest.ID), elapsed)
+		} else {
+			fmt.Fprintf(out, "Applied %s in %s.\n", g.Manifest.ID, elapsed)
+		}
+		if b, e := c.Status(ctx, activator); e == nil && len(b) > 0 {
+			var status activate.StatusResult
+			if json.Unmarshal(b, &status) == nil && len(status.Tools) > 0 {
+				fmt.Fprintln(out)
+				printStatusTable(out, status.Tools, in.Stack)
+			}
+		}
 	}
 	return code
 }
 
-func serverCommand(command string, s *stack.Stack, known, activator string, keep int, data, jsonOutput, unsafeDevActivator bool, out, stderr io.Writer) int {
+func serverCommand(command string, s *stack.Stack, known, activator string, keep int, yes, data, jsonOutput, unsafeDevActivator bool, out, stderr io.Writer) int {
 	if err := deploy.CheckReleaseBuild(eval.Version); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	warnDevActivator(stderr, unsafeDevActivator)
-	prompt := "Destroy Olympus containers? Project volumes and server data will be kept."
-	if data {
-		prompt = "Destroy Olympus containers and permanently delete all project volumes and server data?"
+	if command == "destroy" {
+		prompt := "Destroy Olympus containers? Project volumes and server data will be kept."
+		if data {
+			prompt = "Destroy Olympus containers and permanently delete all project volumes and server data?"
+		}
+		if !yes && !ask(prompt, stderr) {
+			fmt.Fprintln(out, "Cancelled.")
+			return 1
+		}
 	}
-	if command == "destroy" && !ask(prompt, stderr) {
+	if command == "rollback" && !yes && !ask("Roll back to the previous generation? (Secret values are not versioned and stay unchanged.)", stderr) {
 		fmt.Fprintln(out, "Cancelled.")
 		return 1
 	}
@@ -236,16 +268,13 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 			if err := json.NewEncoder(out).Encode(result); err != nil {
 				return fail(err)
 			}
-		} else if result.Interrupted != nil {
-			fmt.Fprintln(out, result.Interrupted.Message)
-		} else if len(result.Tools) == 0 {
-			fmt.Fprintln(out, "No tools deployed.")
 		} else {
-			for _, r := range result.Tools {
-				fmt.Fprintf(out, "%s\t%s\t%s\t%s\tgeneration %d\n", r.Name, r.State, r.Health, r.Image, r.Generation)
-			}
+			printStatusResult(out, result, s)
 		}
 		return 0
+	}
+	if command == "rollback" {
+		c.Progress = func(msg string) { fmt.Fprintln(stderr, msg) }
 	}
 	if err = c.EnsureDirs(ctx); err != nil {
 		return fail(err)
@@ -266,7 +295,12 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		if e != nil {
 			fmt.Fprintln(stderr, e)
 		} else {
-			fmt.Fprintln(out, "Rolled back.")
+			if gen := c.LastGeneration(); gen > 0 {
+				fmt.Fprintf(out, "Rolled back to generation %d.\n", gen)
+			} else {
+				fmt.Fprintln(out, "Rolled back.")
+			}
+			fmt.Fprintln(out, "Note: secret values are not versioned per generation; current secrets remain active (update .env and run olym apply to revert rotated secrets).")
 		}
 		return code
 	case "gc":
@@ -280,9 +314,20 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		if e != nil {
 			return fail(e)
 		}
-		if _, err = out.Write(b); err != nil {
-			return fail(err)
+		if jsonOutput {
+			if _, err = out.Write(b); err != nil {
+				return fail(err)
+			}
+			return 0
 		}
+		var res activate.GCResult
+		if json.Unmarshal(b, &res) != nil {
+			if _, err = out.Write(b); err != nil {
+				return fail(err)
+			}
+			return 0
+		}
+		fmt.Fprintln(out, formatGCResult(res, keep))
 	case "destroy":
 		volumes, e := c.Destroy(ctx, data)
 		if e != nil {
@@ -297,11 +342,195 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 func destroyedMessage(data bool, volumes []string) string {
 	switch {
 	case data:
-		return "Destroyed Olympus, including project volumes and server data."
+		return "Destroyed Olympus, including project volumes and server data. Pulled Docker images remain in the local Docker cache (run docker image prune on the server to reclaim disk space)."
 	case volumes == nil:
 		return "Destroyed Olympus containers. Project volumes and /var/lib/olympus were kept, but the volumes could not be listed."
 	case len(volumes) == 0:
 		return "Destroyed Olympus containers. /var/lib/olympus was kept; there are no project volumes."
 	}
 	return "Destroyed Olympus containers. /var/lib/olympus and these project volumes were kept:\n  " + strings.Join(volumes, "\n  ")
+}
+
+func shortID(id string) string {
+	if strings.HasPrefix(id, "sha256-") && len(id) > len("sha256-")+12 {
+		return id[:len("sha256-")+12]
+	}
+	return id
+}
+
+func formatElapsed(d time.Duration) string {
+	if d < 10*time.Second {
+		return d.Round(100 * time.Millisecond).String()
+	}
+	return d.Round(time.Second).String()
+}
+
+func enrichPlanDetails(diff *plan.Diff, in eval.Inputs) {
+	tools := in.Stack.Tools()
+	for i := range diff.Changes {
+		ch := &diff.Changes[i]
+		if ch.Kind != "add" {
+			continue
+		}
+		tool, ok := tools[ch.Name]
+		if !ok {
+			continue
+		}
+		r := in.Recipes[tool.Recipe]
+		var parts []string
+		if r != nil {
+			public := map[int]bool{}
+			for _, p := range tool.Ports.Public {
+				public[p] = true
+			}
+			for _, p := range r.Ports {
+				if public[p] {
+					parts = append(parts, fmt.Sprintf("0.0.0.0:%d public", p))
+				} else {
+					parts = append(parts, fmt.Sprintf("127.0.0.1:%d", p))
+				}
+			}
+		}
+		if n := len(tool.MCPs); n == 1 {
+			parts = append(parts, "1 MCP")
+		} else if n > 1 {
+			parts = append(parts, fmt.Sprintf("%d MCPs", n))
+		}
+		skillCount := 0
+		switch v := tool.Skills.(type) {
+		case string:
+			if v == "all" {
+				skillCount = len(in.Stack.Skills)
+			}
+		case []any:
+			skillCount = len(v)
+		}
+		if skillCount == 1 {
+			parts = append(parts, "1 skill")
+		} else if skillCount > 1 {
+			parts = append(parts, fmt.Sprintf("%d skills", skillCount))
+		}
+		for _, chName := range schema.Keys(tool.Channels) {
+			parts = append(parts, chName)
+		}
+		ch.Detail = strings.Join(parts, ", ")
+	}
+}
+
+func printStatusResult(out io.Writer, result activate.StatusResult, s *stack.Stack) {
+	if result.InProgress != "" {
+		fmt.Fprintln(out, result.InProgress)
+		if len(result.Tools) == 0 {
+			return
+		}
+		fmt.Fprintln(out)
+	}
+	if result.Interrupted != nil {
+		fmt.Fprintln(out, result.Interrupted.Message)
+		return
+	}
+	if len(result.Tools) == 0 {
+		fmt.Fprintln(out, "No tools deployed.")
+		return
+	}
+	printStatusTable(out, result.Tools, s)
+}
+
+func printStatusTable(out io.Writer, tools []activate.ToolStatus, s *stack.Stack) {
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TOOL\tSTATE\tHEALTH\tUPTIME\tPORTS\tGEN")
+	for _, r := range tools {
+		uptime := r.Uptime
+		if uptime == "" {
+			uptime = "-"
+		}
+		ports := "-"
+		if len(r.Ports) > 0 {
+			ports = strings.Join(r.Ports, ", ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", r.Name, r.State, r.Health, uptime, ports, r.Generation)
+	}
+	_ = tw.Flush()
+	if s == nil || s.Server.Host == "" {
+		return
+	}
+	sshBase := sshBaseCommand(s)
+	var connects []string
+	for _, r := range tools {
+		for _, p := range r.Ports {
+			if hostPort, ok := strings.CutPrefix(p, "127.0.0.1:"); ok {
+				connects = append(connects, fmt.Sprintf("  %-10s %s -L %s:127.0.0.1:%s  (then open http://127.0.0.1:%s)", r.Name, sshBase, hostPort, hostPort, hostPort))
+			} else if hostPort, ok := strings.CutPrefix(p, "0.0.0.0:"); ok {
+				connects = append(connects, fmt.Sprintf("  %-10s http://%s:%s (public)", r.Name, s.Server.Host, hostPort))
+			}
+		}
+	}
+	if len(connects) > 0 {
+		fmt.Fprintln(out, "\nConnect:")
+		for _, line := range connects {
+			fmt.Fprintln(out, line)
+		}
+	}
+	sudo := "sudo "
+	if s.Server.User == "root" {
+		sudo = ""
+	}
+	sampleTool := "<tool>"
+	if len(tools) == 1 {
+		sampleTool = tools[0].Name
+	}
+	fmt.Fprintln(out, "\nInspect:")
+	fmt.Fprintf(out, "  logs   %s '%sdocker compose -p olympus -f /var/lib/olympus/current/compose.yaml logs -f %s'\n", sshBase, sudo, sampleTool)
+	fmt.Fprintf(out, "  shell  %s -t '%sdocker compose -p olympus -f /var/lib/olympus/current/compose.yaml exec %s sh'\n", sshBase, sudo, sampleTool)
+}
+
+func sshBaseCommand(s *stack.Stack) string {
+	user := s.Server.User
+	if user == "" {
+		user = "root"
+	}
+	var parts []string
+	parts = append(parts, "ssh")
+	if s.Server.Port != 0 && s.Server.Port != 22 {
+		parts = append(parts, "-p", strconv.Itoa(s.Server.Port))
+	}
+	if s.Server.SSHKey != "" && !strings.ContainsAny(s.Server.SSHKey, " \t\n\r'\"") {
+		parts = append(parts, "-i", s.Server.SSHKey)
+	}
+	parts = append(parts, user+"@"+s.Server.Host)
+	return strings.Join(parts, " ")
+}
+
+func formatGCResult(res activate.GCResult, keep int) string {
+	if len(res.Generations) == 0 && len(res.Entries) == 0 && res.Freed == 0 {
+		return fmt.Sprintf("Nothing to clean up (keeping up to %d generations).", keep)
+	}
+	var parts []string
+	if n := len(res.Generations); n == 1 {
+		parts = append(parts, "1 generation")
+	} else if n > 1 {
+		parts = append(parts, fmt.Sprintf("%d generations", n))
+	}
+	if n := len(res.Entries); n == 1 {
+		parts = append(parts, "1 unused entry")
+	} else if n > 1 {
+		parts = append(parts, fmt.Sprintf("%d unused entries", n))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("Cleaned up server state (%s freed).", formatBytes(res.Freed))
+	}
+	return fmt.Sprintf("Removed %s (%s freed).", strings.Join(parts, " and "), formatBytes(res.Freed))
+}
+
+func formatBytes(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(b)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
 }

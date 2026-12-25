@@ -272,7 +272,7 @@ func TestRenderingFailuresAndWarnings(t *testing.T) {
 	}{
 		{"unsupported MCP", func(in Inputs) { in.Recipes["observatory"].Supports.MCPs = nil }, "warning"},
 		{"undeclared secret", func(in Inputs) { in.Recipes["observatory"].Secrets = map[string]recipe.Secret{} }, "not declared"},
-		{"missing MCP secret mapping", func(in Inputs) { v := in.Stack.Agents["research"]; v.Secrets = nil; in.Stack.Agents["research"] = v }, "environment mapping"},
+		{"missing MCP secret mapping", func(in Inputs) { v := in.Stack.Agents["research"]; v.Secrets = nil; in.Stack.Agents["research"] = v }, `add "github-token: ${GH_TOKEN}" under research.secrets`},
 		{"template error", func(in Inputs) { in.Templates["observatory"]["SOUL.md.tmpl"] = []byte("{{.Secrets.login}}") }, "template execution failed"},
 		{"empty channel allow", func(in Inputs) {
 			v := in.Stack.Agents["research"]

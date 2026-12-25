@@ -14,20 +14,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Haze-dev1/Olympus/internal/encode"
 )
 
 // ToolStatus describes a tool in the confirmed generation.
 type ToolStatus struct {
-	Name       string `json:"name"`
-	State      string `json:"state"`
-	Health     string `json:"health"`
-	Image      string `json:"image"`
-	Generation int    `json:"generation"`
+	Name       string   `json:"name"`
+	State      string   `json:"state"`
+	Health     string   `json:"health"`
+	Uptime     string   `json:"uptime,omitempty"`
+	Ports      []string `json:"ports,omitempty"`
+	Image      string   `json:"image"`
+	Generation int      `json:"generation"`
 }
 
 // StatusResult reports either the current tools or an interrupted activation.
 type StatusResult struct {
 	Tools            []ToolStatus           `json:"tools"`
+	InProgress       string                 `json:"in_progress,omitempty"`
 	Interrupted      *InterruptedActivation `json:"interrupted_activation,omitempty"`
 	RecoveryRequired bool                   `json:"recovery_required,omitempty"`
 }
@@ -65,6 +70,11 @@ func (a *Activator) Status(ctx context.Context) (StatusResult, error) {
 			}
 			return result, nil
 		}
+		step := state.Step
+		if step == "" {
+			step = state.Status
+		}
+		result.InProgress = "Activation in progress (" + step + ")."
 	}
 	if !current {
 		return result, nil
@@ -80,7 +90,7 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 	if err != nil {
 		return nil, errors.New("status: cannot read Compose state")
 	}
-	type row struct{ Service, State, Health, Image string }
+	type row struct{ Service, State, Health, Image, RunningFor, Status string }
 	var rows []row
 	if len(bytes.TrimSpace(b)) > 0 && bytes.TrimSpace(b)[0] == '[' {
 		err = json.Unmarshal(b, &rows)
@@ -102,6 +112,7 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 	if err != nil {
 		return nil, errors.New("status: invalid Compose state")
 	}
+	servicePorts := composePorts(t.composeFile())
 	names := []string{}
 	for name := range t.manifest.Tools {
 		names = append(names, name)
@@ -110,12 +121,17 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 	result := []ToolStatus{}
 	var running []int
 	for _, name := range names {
-		s := ToolStatus{Name: name, State: "missing", Health: "none", Image: t.manifest.Tools[name].Image, Generation: n}
+		s := ToolStatus{Name: name, State: "missing", Health: "none", Ports: servicePorts[name], Image: t.manifest.Tools[name].Image, Generation: n}
 		for _, r := range rows {
 			if r.Service == name {
 				s.State = r.State
 				if r.Health != "" {
 					s.Health = r.Health
+				}
+				if r.RunningFor != "" {
+					s.Uptime = r.RunningFor
+				} else if r.Status != "" {
+					s.Uptime = r.Status
 				}
 				s.Image = r.Image
 			}
@@ -150,6 +166,43 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 	}
 	wg.Wait()
 	return result, nil
+}
+
+func composePorts(composeFile string) map[string][]string {
+	out := map[string][]string{}
+	data, err := os.ReadFile(composeFile)
+	if err != nil {
+		return out
+	}
+	doc, err := encode.Unmarshal("yaml", data)
+	if err != nil {
+		return out
+	}
+	services, _ := doc["services"].(map[string]any)
+	for name, raw := range services {
+		svc, _ := raw.(map[string]any)
+		list, _ := svc["ports"].([]any)
+		for _, item := range list {
+			p, ok := item.(string)
+			if !ok || p == "" {
+				continue
+			}
+			out[name] = append(out[name], formatPublishedPort(p))
+		}
+	}
+	return out
+}
+
+func formatPublishedPort(spec string) string {
+	// Compose port strings from eval look like "127.0.0.1:4096:4096" or "4096:4096".
+	parts := strings.Split(spec, ":")
+	if len(parts) == 3 && parts[1] == parts[2] {
+		return parts[0] + ":" + parts[1]
+	}
+	if len(parts) == 2 && parts[0] == parts[1] {
+		return "0.0.0.0:" + parts[0]
+	}
+	return spec
 }
 
 // ProjectVolumes lists the project's volumes by name, including those of tools

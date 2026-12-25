@@ -2,6 +2,7 @@
 package recipe
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -94,7 +95,10 @@ func Load(root, name string) (*Recipe, *schema.Document) {
 	}
 	b, err := ReadFile(root, filepath.Join(name, "recipe.yaml"))
 	if err != nil {
-		message := "recipe not found or unsafe path"
+		message := fmt.Sprintf("recipe %q not found", name)
+		if !errors.Is(err, os.ErrNotExist) {
+			message = fmt.Sprintf("recipe %q cannot be read or has an unsafe path", name)
+		}
 		entries, _ := os.ReadDir(root)
 		best := ""
 		distance := 100
@@ -344,7 +348,13 @@ func ReadFile(root, rel string) ([]byte, error) {
 		}
 		current = filepath.Join(current, part)
 		info, err = os.Lstat(current)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("not found: %w", err)
+			}
+			return nil, fmt.Errorf("unsafe path")
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("unsafe path")
 		}
 	}

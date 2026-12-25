@@ -157,7 +157,7 @@ services:
       target: /root/.local/share/opencode
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-e6a6539caf76a431351fb5c0bd5710207a12cd25a38921d2d23e77c950f1fed7/files/root/.config/opencode/skill/deploy-checklist/SKILL.md
+      source: /var/lib/olympus/store/sha256-6546213990f8fc42d7618e78d76e4207694565b19290ecae0860fd03a7ee9258/files/root/.config/opencode/skill/deploy-checklist/SKILL.md
       target: /root/.config/opencode/skill/deploy-checklist/SKILL.md
       type: bind
   opencode-init:
@@ -182,7 +182,7 @@ services:
       target: /root/.local/share/opencode
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-e6a6539caf76a431351fb5c0bd5710207a12cd25a38921d2d23e77c950f1fed7/files/root/.config/opencode/opencode.json
+      source: /var/lib/olympus/store/sha256-6546213990f8fc42d7618e78d76e4207694565b19290ecae0860fd03a7ee9258/files/root/.config/opencode/opencode.json
       target: /olympus-init/0
       type: bind
 volumes:

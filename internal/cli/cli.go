@@ -27,7 +27,10 @@ func run(args []string, out, stderr io.Writer, fetch catalog.Fetcher, resolver l
 	if len(args) > 1 && (args[0] == "rollback" || args[0] == "gc" || args[0] == "destroy" || args[0] == "status" || args[0] == "read-config") && args[1] == "--server" {
 		return server(args, out, stderr)
 	}
-	if len(args) > 0 && (args[0] == "activate" || args[0] == "confirm" || args[0] == "version") {
+	if len(args) > 0 && (args[0] == "activate" || args[0] == "confirm" || args[0] == "version" || args[0] == "--version" || args[0] == "-version" || args[0] == "-v") {
+		if args[0] == "--version" || args[0] == "-version" || args[0] == "-v" {
+			args = append([]string{"version"}, args[1:]...)
+		}
 		return server(args, out, stderr)
 	}
 	if len(args) == 0 {
@@ -82,20 +85,19 @@ func run(args []string, out, stderr io.Writer, fetch catalog.Fetcher, resolver l
 		flags.BoolVar(&detailed, "detailed-exitcode", false, "exit 2 when plan finds changes")
 	case "apply":
 		flags.BoolVar(&yes, "yes", false, "skip the local apply prompt; server confirmation remains mandatory")
+	case "rollback":
+		flags.BoolVar(&yes, "yes", false, "skip the local rollback confirmation prompt")
 	case "gc":
 		flags.IntVar(&keep, "keep", 0, "generations to keep; 0 uses server.keep, then 5")
+		flags.BoolVar(&jsonOutput, "json", false, "print GC summary as JSON")
 	case "destroy":
 		flags.BoolVar(&deleteData, "delete-data", false, "also delete project volumes and server data")
+		flags.BoolVar(&yes, "yes", false, "skip the local destroy confirmation prompt")
 	case "status":
 		flags.BoolVar(&jsonOutput, "json", false, "print status as JSON")
 	}
 	flags.Usage = func() {
-		positional := ""
-		if command == "apply" {
-			positional = " [plan-file]"
-		}
-		fmt.Fprintf(flags.Output(), "Usage: olym %s%s [options]\n\n", command, positional)
-		flags.PrintDefaults()
+		printCommandUsage(flags.Output(), command, flags)
 	}
 	parseArgs := interspersedArgs(flags, args[1:])
 	if err := flags.Parse(parseArgs); err != nil {
@@ -104,8 +106,9 @@ func run(args []string, out, stderr io.Writer, fetch catalog.Fetcher, resolver l
 			flags.Usage()
 			return 0
 		}
-		// Flag errors can contain arbitrary input values. Never echo them.
-		fmt.Fprintf(stderr, "Invalid options for olym %s. Run olym %s --help for supported options and values.\n", command, command)
+		// Flag errors can contain arbitrary input values. Never echo unknown
+		// flags or flag values (rule A1).
+		fmt.Fprintln(stderr, safeFlagError(command, flags, parseArgs))
 		return 1
 	}
 	if flags.NArg() != 0 && (command != "apply" || flags.NArg() != 1) {
@@ -127,9 +130,9 @@ func run(args []string, out, stderr io.Writer, fetch catalog.Fetcher, resolver l
 		return 1
 	}
 	if args[0] == "status" || args[0] == "rollback" || args[0] == "gc" || args[0] == "destroy" {
-		return serverCommand(args[0], s, known, activator, keep, deleteData, jsonOutput, unsafeDevActivator, out, stderr)
+		return serverCommand(args[0], s, known, activator, keep, yes, deleteData, jsonOutput, unsafeDevActivator, out, stderr)
 	}
-	inputs, err := prepare(context.Background(), s, *file, recipes, args[0], out, fetch, resolver)
+	inputs, err := prepare(context.Background(), s, *file, recipes, args[0], out, stderr, fetch, resolver)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -144,6 +147,7 @@ func run(args []string, out, stderr io.Writer, fetch catalog.Fetcher, resolver l
 			return 1
 		}
 		fmt.Fprintln(out, "Stack is valid.")
+		fmt.Fprintln(out, "Next: run olym plan.")
 		return 0
 	}
 
@@ -166,7 +170,7 @@ func run(args []string, out, stderr io.Writer, fetch catalog.Fetcher, resolver l
 	return 0
 }
 
-func prepare(ctx context.Context, s *stack.Stack, file, local, command string, out io.Writer, fetch catalog.Fetcher, resolver lock.Resolver) (eval.Inputs, error) {
+func prepare(ctx context.Context, s *stack.Stack, file, local, command string, out, stderr io.Writer, fetch catalog.Fetcher, resolver lock.Resolver) (eval.Inputs, error) {
 	var empty eval.Inputs
 	lockPath := filepath.Join(filepath.Dir(file), "stack.lock")
 	var pinned *lock.File
@@ -211,6 +215,7 @@ func prepare(ctx context.Context, s *stack.Stack, file, local, command string, o
 			return empty, err
 		}
 		if refresh {
+			fmt.Fprintln(stderr, "Fetching recipe catalog...")
 			revision, err = fetch.Latest(ctx, src)
 			if err != nil {
 				return empty, err
@@ -266,6 +271,7 @@ func prepare(ctx context.Context, s *stack.Stack, file, local, command string, o
 			refs = append(refs, ref)
 			pinned.Tools[name] = lock.Tool{Ref: ref, ImageTag: tool.ImageTag}
 		}
+		fmt.Fprintln(stderr, "Resolving image digests...")
 		images, err := resolver.ResolveAll(ctx, refs)
 		if err != nil {
 			return empty, err
@@ -285,6 +291,9 @@ func prepare(ctx context.Context, s *stack.Stack, file, local, command string, o
 		}
 		if err := lock.Write(lockPath, pinned); err != nil {
 			return empty, err
+		}
+		if command == "check" {
+			fmt.Fprintln(stderr, "Wrote stack.lock.")
 		}
 	}
 	if pinned != nil {
@@ -345,13 +354,125 @@ Commands:
   update    Refresh catalog and image pins in stack.lock
   plan      Connect to the server and preview changes without applying
   apply     Preview and deploy changes, optionally from a saved plan
-  status    Show deployed tools and health
+  status    Show deployed tools, health, uptime, and connection info
   rollback  Restore the previous generation
   gc        Remove old generations and unused store entries
   destroy   Remove Olympus containers; keep data unless --delete-data
+  version   Print the olym version (also --version, -v)
 
 First run: create stack.yaml and an adjacent .env for referenced variables.
 Run olym check, olym plan, then olym apply. Check may fetch catalog and image pins.
 Run olym <command> --help for command options. Use -f <file> for another stack.
 `)
+}
+
+// knownFlags lists every flag name Olympus recognizes on any command so
+// safeFlagError can name misplaced flags without ever echoing arbitrary input.
+var knownFlags = map[string]bool{
+	"f":                    true,
+	"recipes":              true,
+	"o":                    true,
+	"known-hosts":          true,
+	"activator":            true,
+	"unsafe-dev-activator": true,
+	"out":                  true,
+	"detailed-exitcode":    true,
+	"yes":                  true,
+	"keep":                 true,
+	"delete-data":          true,
+	"json":                 true,
+	"version":              true,
+}
+
+func safeFlagError(command string, flags *flag.FlagSet, args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			continue
+		}
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		f := flags.Lookup(name)
+		if f == nil {
+			if knownFlags[name] {
+				return fmt.Sprintf("Option -%s is not supported by olym %s. Run olym %s --help for supported options.", name, command, command)
+			}
+			return fmt.Sprintf("Unknown option for olym %s. Run olym %s --help for supported options.", command, command)
+		}
+		b, ok := f.Value.(interface{ IsBoolFlag() bool })
+		if ok && b.IsBoolFlag() {
+			if hasValue {
+				_, val, _ := strings.Cut(a, "=")
+				if err := f.Value.Set(val); err != nil {
+					return fmt.Sprintf("Invalid value for -%s in olym %s. Run olym %s --help for supported options.", name, command, command)
+				}
+			}
+			continue
+		}
+		if !hasValue {
+			if i+1 == len(args) {
+				return fmt.Sprintf("Missing value for -%s in olym %s. Run olym %s --help for supported options.", name, command, command)
+			}
+			i++
+		}
+		// Check whether this flag's value caused the parse failure by testing
+		// an isolated clone of the value parser? FlagSet stopped at the first
+		// failing flag, so if parsing failed after seeing this flag, report it
+		// without echoing its value.
+		val := args[i]
+		if hasValue {
+			_, val, _ = strings.Cut(a, "=")
+		}
+		if err := f.Value.Set(val); err != nil {
+			return fmt.Sprintf("Invalid value for -%s in olym %s. Run olym %s --help for supported options.", name, command, command)
+		}
+	}
+	return fmt.Sprintf("Invalid options for olym %s. Run olym %s --help for supported options and values.", command, command)
+}
+
+var commandSummaries = map[string]string{
+	"check":    "Validate stack.yaml and .env references; create stack.lock if missing.",
+	"build":    "Render a deterministic generation directory locally without connecting to a server.",
+	"update":   "Refresh the recipe catalog revision and container image digests in stack.lock.",
+	"plan":     "Connect to the server, run preflight checks, and preview changes without applying.",
+	"apply":    "Preview and deploy changes to the server, optionally from a saved plan file.",
+	"status":   "Show deployed tools, health, uptime, bound ports, and connection commands.",
+	"rollback": "Restore the previous generation. Secret values are not versioned per generation.",
+	"gc":       "Remove old generations, unused store entries, old logs, and unused built images.",
+	"destroy":  "Stop and remove Olympus containers; keep volumes and /var/lib/olympus unless --delete-data.",
+}
+
+func printCommandUsage(w io.Writer, command string, flags *flag.FlagSet) {
+	positional := ""
+	if command == "apply" {
+		positional = " [plan-file]"
+	}
+	fmt.Fprintf(w, "Usage: olym %s%s [options]\n", command, positional)
+	if summary := commandSummaries[command]; summary != "" {
+		fmt.Fprintf(w, "\n%s\n", summary)
+	}
+	fmt.Fprintln(w, "\nOptions:")
+	hideDev := isSignedReleaseBuild()
+	flags.VisitAll(func(f *flag.Flag) {
+		if hideDev && f.Name == "unsafe-dev-activator" {
+			return
+		}
+		name, usage := flag.UnquoteUsage(f)
+		line := "  -" + f.Name
+		if name != "" {
+			line += " " + name
+		}
+		if len(line) <= 4 {
+			line += "\t"
+		} else {
+			line += "\n    \t"
+		}
+		line += strings.ReplaceAll(usage, "\n", "\n    \t")
+		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" {
+			line += fmt.Sprintf(" (default %q)", f.DefValue)
+		}
+		fmt.Fprintln(w, line)
+	})
 }

@@ -15,9 +15,15 @@ import (
 // deliberately omit dotenv lines and values. There is no process-env fallback.
 func toolSecrets(in eval.Inputs, file string) (map[string]deploy.ToolSecrets, error) {
 	result := map[string]deploy.ToolSecrets{}
+	resolved := map[string]map[string]string{}
 	needed := map[string]bool{}
-	for _, t := range in.Stack.Tools() {
-		for _, ref := range t.Secrets {
+	for name, t := range in.Stack.Tools() {
+		sec, err := eval.EffectiveSecrets(name, t, in.Recipes[t.Recipe])
+		if err != nil {
+			return nil, err
+		}
+		resolved[name] = sec
+		for _, ref := range sec {
 			for _, v := range schema.Variables(ref) {
 				needed[v] = true
 			}
@@ -29,7 +35,7 @@ func toolSecrets(in eval.Inputs, file string) (map[string]deploy.ToolSecrets, er
 	}
 	for name, t := range in.Stack.Tools() {
 		ts := deploy.ToolSecrets{Secrets: map[string]string{}, Environment: map[string]string{}}
-		for secret, ref := range t.Secrets {
+		for secret, ref := range resolved[name] {
 			if secret == "environment" || secret == "fingerprints.json" {
 				return nil, errors.New("reserved secret name")
 			}

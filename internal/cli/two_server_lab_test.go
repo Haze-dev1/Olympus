@@ -98,7 +98,7 @@ apps:
 		known := env("OLYMPUS_LAB_KNOWN_HOSTS" + suffix)
 
 		var output bytes.Buffer
-		in, err := prepare(ctx, s, file, "testdata", "apply", &output, catalog.Fetcher{}, lock.Resolver{})
+		in, err := prepare(ctx, s, file, "testdata", "apply", &output, &output, catalog.Fetcher{}, lock.Resolver{})
 		if err != nil {
 			t.Fatal(err)
 		}

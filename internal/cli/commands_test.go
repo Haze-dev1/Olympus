@@ -7,8 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Haze-dev1/Olympus/internal/activate"
 	"github.com/Haze-dev1/Olympus/internal/deploy"
 	"github.com/Haze-dev1/Olympus/internal/eval"
+	"github.com/Haze-dev1/Olympus/internal/plan"
+	"github.com/Haze-dev1/Olympus/internal/recipe"
+	"github.com/Haze-dev1/Olympus/internal/stack"
 )
 
 func TestApplySavedPlanFlags(t *testing.T) {
@@ -140,14 +144,20 @@ func TestCommandHelpAndInvalidOptions(t *testing.T) {
 		want string
 	}{
 		{"root help", []string{"--help"}, "First run:"},
+		{"root help lists version", []string{"--help"}, "version"},
 		{"short help", []string{"-h"}, "First run:"},
 		{"help alias", []string{"help"}, "First run:"},
 		{"command help alias", []string{"help", "apply"}, "[plan-file]"},
+		{"rollback help mentions yes", []string{"rollback", "--help"}, "-yes"},
+		{"destroy help mentions yes", []string{"destroy", "--help"}, "-yes"},
+		{"gc help mentions json", []string{"gc", "--help"}, "-json"},
+		{"version flag", []string{"--version"}, eval.Version},
+		{"short version flag", []string{"-v"}, eval.Version},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, stderr bytes.Buffer
 			if code := Run(tc.args, &out, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), tc.want) {
-				t.Fatalf("got code %d, stdout %q, stderr %q; want help containing %q", code, out.String(), stderr.String(), tc.want)
+				t.Fatalf("got code %d, stdout %q, stderr %q; want output containing %q", code, out.String(), stderr.String(), tc.want)
 			}
 		})
 	}
@@ -156,13 +166,13 @@ func TestCommandHelpAndInvalidOptions(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"wrong command flag", []string{"check", "--delete-data"}, "olym check --help"},
-		{"apply flag on destroy", []string{"destroy", "--yes"}, "olym destroy --help"},
-		{"missing value", []string{"build", "-o"}, "olym build --help"},
-		{"missing value after plan", []string{"apply", "plan.json", "-f"}, "olym apply --help"},
-		{"invalid integer", []string{"gc", "-keep", "OLYM_SENTINEL_bad_value"}, "olym gc --help"},
-		{"invalid boolean", []string{"apply", "--yes=OLYM_SENTINEL_bad_value"}, "olym apply --help"},
-		{"unknown flag", []string{"status", "--OLYM_SENTINEL_bad_value"}, "olym status --help"},
+		{"wrong command flag", []string{"check", "--delete-data"}, "Option -delete-data is not supported by olym check"},
+		{"plan flag on destroy", []string{"destroy", "--out", "plan.json"}, "Option -out is not supported by olym destroy"},
+		{"missing value", []string{"build", "-o"}, "Missing value for -o in olym build"},
+		{"missing value after plan", []string{"apply", "plan.json", "-f"}, "Missing value for -f in olym apply"},
+		{"invalid integer", []string{"gc", "-keep", "OLYM_SENTINEL_bad_value"}, "Invalid value for -keep in olym gc"},
+		{"invalid boolean", []string{"apply", "--yes=OLYM_SENTINEL_bad_value"}, "Invalid value for -yes in olym apply"},
+		{"unknown flag", []string{"status", "--OLYM_SENTINEL_bad_value"}, "Unknown option for olym status"},
 		{"negative keep", []string{"gc", "-keep", "-1"}, "-keep must be zero or greater"},
 		{"unexpected positional", []string{"check", "OLYM_SENTINEL_bad_value"}, "Unexpected arguments"},
 		{"terminator preserves positional", []string{"check", "--", "--help"}, "Unexpected arguments"},
@@ -174,6 +184,117 @@ func TestCommandHelpAndInvalidOptions(t *testing.T) {
 				t.Fatalf("got code %d, stdout %q, stderr %q; want safe option failure containing %q", code, out.String(), stderr.String(), tc.want)
 			}
 		})
+	}
+}
+
+func TestHelpHidesUnsafeDevActivatorOnSignedRelease(t *testing.T) {
+	origVersion := eval.Version
+	origAmd64 := deploy.ReleaseChecksumLinuxAmd64
+	origArm64 := deploy.ReleaseChecksumLinuxArm64
+	defer func() {
+		eval.Version = origVersion
+		deploy.ReleaseChecksumLinuxAmd64 = origAmd64
+		deploy.ReleaseChecksumLinuxArm64 = origArm64
+	}()
+
+	eval.Version = "0.1.0"
+	deploy.ReleaseChecksumLinuxAmd64 = strings.Repeat("a", 64)
+	deploy.ReleaseChecksumLinuxArm64 = strings.Repeat("b", 64)
+
+	var out, stderr bytes.Buffer
+	if code := Run([]string{"plan", "--help"}, &out, &stderr); code != 0 {
+		t.Fatalf("plan --help exited %d: %s", code, stderr.String())
+	}
+	if strings.Contains(out.String(), "unsafe-dev-activator") {
+		t.Fatalf("signed release build should hide -unsafe-dev-activator from --help, got:\n%s", out.String())
+	}
+}
+
+func TestFormatGCResult(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  activate.GCResult
+		keep int
+		want string
+	}{
+		{"nothing to clean", activate.GCResult{}, 5, "Nothing to clean up (keeping up to 5 generations)."},
+		{"singular", activate.GCResult{Generations: []int{1}, Entries: []string{"sha256-a"}, Freed: 512}, 3, "Removed 1 generation and 1 unused entry (512 B freed)."},
+		{"plural megabytes", activate.GCResult{Generations: []int{1, 2}, Entries: []string{"a", "b", "c"}, Freed: 15 * (1 << 20)}, 2, "Removed 2 generations and 3 unused entries (15.0 MB freed)."},
+		{"entries only", activate.GCResult{Entries: []string{"log1", "log2"}, Freed: 2048}, 5, "Removed 2 unused entries (2.0 KB freed)."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatGCResult(tc.res, tc.keep); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrintStatusResult(t *testing.T) {
+	s := &stack.Stack{}
+	s.Server.Host = "10.0.0.5"
+	s.Server.User = "olympus"
+	s.Server.Port = 2222
+	s.Server.SSHKey = "~/.ssh/id_olympus"
+
+	t.Run("in progress before first deploy", func(t *testing.T) {
+		var buf bytes.Buffer
+		printStatusResult(&buf, activate.StatusResult{InProgress: "Activation in progress (pulling)."}, s)
+		got := buf.String()
+		if !strings.Contains(got, "Activation in progress (pulling).") || strings.Contains(got, "No tools deployed.") {
+			t.Fatalf("got %q", got)
+		}
+	})
+
+	t.Run("running tools with ports and connect footer", func(t *testing.T) {
+		var buf bytes.Buffer
+		printStatusResult(&buf, activate.StatusResult{
+			Tools: []activate.ToolStatus{
+				{Name: "hermes", State: "running", Health: "healthy", Uptime: "Up 2 minutes", Generation: 1},
+				{Name: "opencode", State: "running", Health: "healthy", Uptime: "Up 2 minutes", Ports: []string{"127.0.0.1:4096"}, Generation: 1},
+			},
+		}, s)
+		got := buf.String()
+		for _, want := range []string{
+			"TOOL", "STATE", "HEALTH", "UPTIME", "PORTS", "GEN",
+			"127.0.0.1:4096",
+			"Connect:",
+			"ssh -p 2222 -i ~/.ssh/id_olympus olympus@10.0.0.5 -L 4096:127.0.0.1:4096",
+			"http://127.0.0.1:4096",
+			"Inspect:",
+			"sudo docker compose -p olympus -f /var/lib/olympus/current/compose.yaml logs -f <tool>",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("status output missing %q:\n%s", want, got)
+			}
+		}
+	})
+}
+
+func TestEnrichPlanDetails(t *testing.T) {
+	in := eval.Inputs{
+		Stack: &stack.Stack{
+			Skills: []string{"./a", "./b"},
+			Agents: map[string]stack.Tool{
+				"opencode": {
+					Recipe: "opencode",
+					MCPs:   []string{"github"},
+					Skills: "all",
+					Channels: map[string]stack.Channel{
+						"telegram": {Token: "${TG}", Allow: []string{"123"}},
+					},
+				},
+			},
+		},
+		Recipes: map[string]*recipe.Recipe{
+			"opencode": {Ports: []int{4096}},
+		},
+	}
+	diff := plan.Diff{Changes: []plan.Change{{Name: "opencode", Kind: "add"}}}
+	enrichPlanDetails(&diff, in)
+	want := "127.0.0.1:4096, 1 MCP, 2 skills, telegram"
+	if diff.Changes[0].Detail != want {
+		t.Fatalf("got %q, want %q", diff.Changes[0].Detail, want)
 	}
 }
 

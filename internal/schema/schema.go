@@ -24,6 +24,9 @@ type Diagnostic struct {
 }
 
 func (d Diagnostic) Error() string {
+	if d.Line <= 0 {
+		return fmt.Sprintf("%s: %s", d.File, d.Message)
+	}
 	return fmt.Sprintf("%s:%d:%d: %s", d.File, d.Line, d.Column, d.Message)
 }
 
@@ -233,7 +236,11 @@ func (d *Document) validate(v any, r map[string]any, path string) {
 			if ok {
 				d.validate(v[k], p.(map[string]any), Child(path, k))
 			} else {
-				d.Add(Child(path, k), "unknown field")
+				msg := fmt.Sprintf("unknown field %q", k)
+				if best := closestKey(k, props); best != "" {
+					msg += fmt.Sprintf("; did you mean %q?", best)
+				}
+				d.Add(Child(path, k), msg)
 			}
 		}
 	case []any:
@@ -303,6 +310,42 @@ func Keys[V any](m map[string]V) []string {
 	}
 	sort.Strings(a)
 	return a
+}
+
+func closestKey(want string, props map[string]any) string {
+	best, bestDist := "", 3
+	for _, candidate := range Keys(props) {
+		if dist := editDistance(want, candidate); dist < bestDist {
+			best, bestDist = candidate, dist
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	if len(a) == 0 {
+		return len(b)
+	}
+	if len(b) == 0 {
+		return len(a)
+	}
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 func (d *Document) Decode(out any) error {
 	b, err := json.Marshal(d.Value)
