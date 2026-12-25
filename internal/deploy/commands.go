@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"strconv"
+	"strings"
 
 	"github.com/Haze-dev1/Olympus/internal/activate"
 	"github.com/Haze-dev1/Olympus/internal/remote"
@@ -34,11 +36,42 @@ func (c *Client) UseServer(ctx context.Context) error {
 	return nil
 }
 
+// GC runs the server collector and returns its JSON summary.
 func (c *Client) GC(ctx context.Context, keep int) ([]byte, error) {
 	if keep < 1 {
 		return nil, errors.New("gc: keep must be positive")
 	}
 	return c.run(ctx, []string{c.binary, "gc", "--server", "-keep", strconv.Itoa(keep)}, nil)
+}
+
+// RollbackTarget reads the current generation number and the one a rollback
+// would restore. If either is unavailable, the CLI asks a generic question.
+func (c *Client) RollbackTarget(ctx context.Context) (current, target int) {
+	link, err := c.run(ctx, []string{"readlink", "--", root + "/current"}, nil)
+	if err != nil {
+		return 0, 0
+	}
+	list, err := c.run(ctx, []string{"ls", "-1", "--", root + "/generations"}, nil)
+	if err != nil {
+		return 0, 0
+	}
+	current, err = strconv.Atoi(path.Base(strings.TrimSpace(string(link))))
+	if err != nil {
+		return 0, 0
+	}
+	for name := range strings.FieldsSeq(string(list)) {
+		if n, err := strconv.Atoi(name); err == nil && n < current && n > target {
+			target = n
+		}
+	}
+	if target == 0 {
+		return 0, 0
+	}
+	// A dangling link must not cause the prompt to suggest an older generation.
+	if _, err := c.run(ctx, []string{"test", "-d", path.Join(root, "generations", strconv.Itoa(target))}, nil); err != nil {
+		return 0, 0
+	}
+	return current, target
 }
 
 // CheckRollback returns an *activate.MissingStoreError when store entries of

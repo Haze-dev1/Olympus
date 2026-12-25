@@ -615,6 +615,7 @@ func TestRollbackWithoutPreviousGeneration(t *testing.T) {
 
 func TestRollbackConfirmedSwitchesCurrent(t *testing.T) {
 	f := newFixture(t)
+	f.ExpectedRollback = RollbackPair{Current: 2, Target: 1}
 	first := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
 	second := f.addGeneration(t, "gen2", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
 	f.activate(t, first)
@@ -1738,6 +1739,58 @@ func TestRollbackSecretEnvCompatibility(t *testing.T) {
 			}
 			if err := f.wait(t, result); err != nil {
 				t.Fatalf("Rollback unexpectedly failed: %v", err)
+			}
+		})
+	}
+}
+
+func TestGCResultJSON(t *testing.T) {
+	f := newFixture(t)
+	result, err := f.GC(context.Background(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b), `{"generations":[],"entries":[],"freed_bytes":0}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestRollbackRefusesChangedGenerations(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		approved RollbackPair
+	}{
+		{"current changed", RollbackPair{Current: 4, Target: 2}},
+		{"target changed", RollbackPair{Current: 3, Target: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			for _, seed := range []string{"first", "second", "third"} {
+				f.activate(t, f.addGeneration(t, seed, nil, "services: {}\n"))
+			}
+			before, calls := f.mustState(t), len(f.runner.calls())
+			f.ExpectedRollback = tc.approved
+			lock, err := f.lock("activate")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = f.Rollback(t.Context())
+			lock.Close()
+			if _, ok := errors.AsType[*LockedError](err); !ok {
+				t.Fatalf("got %v while locked, want lock contention", err)
+			}
+			if err := f.Rollback(t.Context()); !errors.Is(err, ErrRollbackChanged) {
+				t.Fatalf("got %v, want ErrRollbackChanged", err)
+			}
+			if got := readlink(t, f.currentLink()); got != "generations/3" {
+				t.Errorf("got current %q, want generations/3", got)
+			}
+			if got := f.mustState(t); got != before || len(f.runner.calls()) != calls {
+				t.Errorf("got state %+v and %d Compose calls, want %+v and %d calls", got, len(f.runner.calls()), before, calls)
 			}
 		})
 	}

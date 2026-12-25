@@ -449,7 +449,7 @@ After the health checks pass and before awaiting confirmation, a forward activat
 
 ### 8.6 Garbage collection
 
-`gc` keeps the newest `keep` generations (default 5) plus `current`, deletes older `generations/<n>` links, then deletes store entries no remaining generation references, and old activator binaries no generation was activated with. It reports space freed.
+`gc` keeps the newest `keep` generations (default 5) plus `current`, deletes older `generations/<n>` links, then deletes store entries no remaining generation references, and old activator binaries no generation was activated with. It also prunes removed-tool secret directories, old logs and unused Olympus-built images. The activator sends logs to stderr and one JSON result to stdout. The CLI validates the result before printing a summary or emitting `--json`. The result includes removed generation numbers (`generations`), removed item names (`entries`) and deleted regular-file bytes (`freed_bytes`, excluding Docker image storage). Empty lists encode as arrays.
 
 ## 9. Security design
 
@@ -497,9 +497,9 @@ Every secret value read from `.env` is registered with `internal/redact` before 
 | `plan [-known-hosts path] [--detailed-exitcode]` | read | no | Builds in memory and compares the current generation; `-out <file>` saves a version-1 JSON plan; apply rejects a changed desired generation, server current, SSH target or secret fingerprint |
 | `apply [plan-file] [--yes] [-activator path]` | write | yes | Rebuilds, shows the plan and asks y/N; `--yes` skips only that question; detached confirmation remains mandatory |
 | `status [--json]` | read | no | Tool state, health, image, generation number |
-| `rollback` | write | yes | Previous generation, with confirm-or-revert; if its store entries are gone, fails before any change and names them |
+| `rollback [--yes]` | write | yes | Restores the previous generation with confirm-or-revert. Refuses a changed pair of approved generation numbers under lock and names missing store entries on failure. |
 | `update` | no | no | Rewrites `stack.lock` |
-| `gc [-keep N]` | write | yes | Uses server.keep, else 5; section 8.6 |
+| `gc [-keep N] [--json]` | write | yes | Uses server.keep, else 5; section 8.6 |
 | `destroy [--delete-data]` | write | yes | `docker compose down --remove-orphans`; keeps volumes and `/var/lib/olympus/` unless `--delete-data`; without it, lists the kept project volumes and forgets `current` so the next apply redeploys |
 | `activate`, `confirm` | — | — | Internal; run on the server by the CLI |
 

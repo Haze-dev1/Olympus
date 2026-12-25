@@ -240,7 +240,7 @@ func TestPrintStatusResult(t *testing.T) {
 
 	t.Run("in progress before first deploy", func(t *testing.T) {
 		var buf bytes.Buffer
-		printStatusResult(&buf, activate.StatusResult{InProgress: "Activation in progress (pulling)."}, s)
+		printStatusResult(&buf, activate.StatusResult{InProgress: "Activation in progress (pulling)."}, s, "")
 		got := buf.String()
 		if !strings.Contains(got, "Activation in progress (pulling).") || strings.Contains(got, "No tools deployed.") {
 			t.Fatalf("got %q", got)
@@ -254,16 +254,16 @@ func TestPrintStatusResult(t *testing.T) {
 				{Name: "hermes", State: "running", Health: "healthy", Uptime: "Up 2 minutes", Generation: 1},
 				{Name: "opencode", State: "running", Health: "healthy", Uptime: "Up 2 minutes", Ports: []string{"127.0.0.1:4096"}, Generation: 1},
 			},
-		}, s)
+		}, s, "")
 		got := buf.String()
 		for _, want := range []string{
 			"TOOL", "STATE", "HEALTH", "UPTIME", "PORTS", "GEN",
 			"127.0.0.1:4096",
 			"Connect:",
-			"ssh -p 2222 -i ~/.ssh/id_olympus olympus@10.0.0.5 -L 4096:127.0.0.1:4096",
+			"ssh -p 2222 -i '~/.ssh/id_olympus' -L 4096:127.0.0.1:4096 olympus@10.0.0.5",
 			"http://127.0.0.1:4096",
 			"Inspect:",
-			"sudo docker compose -p olympus -f /var/lib/olympus/current/compose.yaml logs -f <tool>",
+			"sudo docker compose -p olympus -f /var/lib/olympus/current/compose.yaml logs -f hermes",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("status output missing %q:\n%s", want, got)
@@ -343,5 +343,93 @@ func TestDestroyedMessage(t *testing.T) {
 				t.Errorf("got %q, want it to contain %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRollbackPrompt(t *testing.T) {
+	const note = " (Secret values are not versioned and stay unchanged.)"
+	for _, tc := range []struct {
+		name            string
+		current, target int
+		want            string
+	}{
+		{"known", 3, 2, "Roll back from generation 3 to generation 2?" + note},
+		{"unknown", 0, 0, "Roll back to the previous generation?" + note},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rollbackPrompt(tc.current, tc.target); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrintGCResult(t *testing.T) {
+	const populated = `{"generations":[1,3],"entries":["sha256-abc","log/old"],"freed_bytes":2048}`
+	for _, tc := range []struct{ name, data, human string }{
+		{"populated", populated, "Removed 2 generations and 2 unused entries (2.0 KB freed)."},
+		{"empty response", "", ""},
+		{"mixed logs", "OLYM_SENTINEL\n" + populated, ""},
+		{"truncated", `{"generations":[1]`, ""},
+		{"wrong type", `{"generations":[],"entries":1,"freed_bytes":0}`, ""},
+		{"missing count", `{"generations":[],"entries":[]}`, ""},
+		{"null", "null", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, asJSON := range []bool{false, true} {
+				var buf bytes.Buffer
+				err := printGCResult(&buf, []byte(tc.data), 5, asJSON)
+				if tc.human == "" {
+					if err == nil || err.Error() != "invalid server GC result" || buf.Len() != 0 {
+						t.Errorf("json=%t: got %v, stdout %q, want safe error and empty stdout", asJSON, err, &buf)
+					}
+					continue
+				}
+				want := tc.human
+				if asJSON {
+					want = tc.data
+				}
+				if err != nil || buf.String() != want+"\n" {
+					t.Errorf("json=%t: got %v, stdout %q, want %q", asJSON, err, &buf, want+"\n")
+				}
+			}
+		})
+	}
+}
+
+func TestStatusSSHCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name, user, key, known     string
+		port                       int
+		options, destination, sudo string
+	}{
+		{name: "defaults", options: "ssh", destination: "root@host"},
+		{name: "root with space", user: "root", port: 22, key: "~/my keys/id", options: "ssh -i '~/my keys/id'", destination: "root@host"},
+		{name: "sudo with quotes and custom hosts", user: "ops", port: 2222, key: `a'b;$(x)"`, known: `ops' known "hosts"`,
+			options: `ssh -p 2222 -i 'a'\''b;$(x)"' -o UserKnownHostsFile='"ops'\'' known \"hosts\""'`, destination: "ops@host", sudo: "sudo "},
+		{name: "custom hosts only", known: "hosts%h", options: `ssh -o UserKnownHostsFile='"hosts%%h"'`, destination: "root@host"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &stack.Stack{Server: stack.Server{Host: "host", User: tc.user, SSHKey: tc.key, Port: tc.port}}
+			var buf bytes.Buffer
+			printStatusTable(&buf, []activate.ToolStatus{{Name: "one", Ports: []string{"127.0.0.1:4096"}}}, s, tc.known)
+			compose := tc.sudo + "docker compose -p olympus -f /var/lib/olympus/current/compose.yaml "
+			for _, want := range []string{
+				tc.options + " -L 4096:127.0.0.1:4096 " + tc.destination,
+				tc.options + " " + tc.destination + " '" + compose + "logs -f one'",
+				tc.options + " -t " + tc.destination + " '" + compose + "exec one sh'",
+			} {
+				if !strings.Contains(buf.String(), want) {
+					t.Errorf("got %q, want command %q", &buf, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRollbackChangedExit(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := serverExit(activate.ErrRollbackChanged, &stderr); code != 8 || !strings.Contains(stderr.String(), "olym rollback") {
+		t.Errorf("got %d, %q, want internal exit 8 with retry advice", code, &stderr)
 	}
 }

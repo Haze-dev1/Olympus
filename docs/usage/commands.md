@@ -131,7 +131,9 @@ olym apply [plan.json] [-f stack.yaml] [-recipes recipes] [-known-hosts known_ho
 
 ## status
 
-Queries the target server over SSH to report tool state, health, uptime, bound ports, active generation, and copyable SSH tunnel / inspection commands. While an activation or rollback is actively running, `status` prints the in-progress stage instead of reporting an empty deployment. If an unconfirmed activation has passed its deadline or no process holds the activation lock, `status` reports the interruption instead of listing potentially misleading tool states. It does not change the server. The next server write that takes the lock (for example, `olym gc`) will revert the transaction if it is still unfinished.
+Queries the target server over SSH to report tool state, health, uptime, bound ports, active generation, and copyable SSH tunnel and inspection commands. Both `status` and the summary after `apply` quote the SSH key path and include any explicit `-known-hosts` path. The inspection examples use the first listed tool.
+
+While an activation or rollback is actively running, `status` prints the in-progress stage instead of reporting an empty deployment. If an unconfirmed activation has passed its deadline or no process holds the activation lock, `status` reports the interruption instead of listing potentially misleading tool states. It does not change the server. The next server write that takes the lock (for example, `olym gc`) will revert the transaction if it is still unfinished.
 
 `--json` returns an object with a `tools` array (entries include `name`, `state`, `health`, optional `uptime`, optional `ports`, `image`, and `generation`; empty when no tools can be reported), an optional `in_progress` message while an activation is running, an optional `interrupted_activation` object with `phase` and `message` when an abandoned activation is detected, and an optional `recovery_required` boolean set to `true` whenever an uncommitted activation or rollback journal exists.
 
@@ -153,7 +155,9 @@ olym status [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsaf
 
 ## rollback
 
-Prompts for confirmation (unless `-yes` is passed) and instructs the server activator over SSH to revert the active generation to the previously deployed generation, restoring container configurations under health-checked supervision. Secret values are not versioned per generation; current secrets remain active (update `.env` and run `olym apply` to revert rotated secrets). Rollback refuses if a tool's secret names or environment mappings differ between the two generations; apply the older stack file instead. If store entries of the previous generation are missing on the server, rollback changes nothing and names them; apply the `stack.yaml` and `stack.lock` that produced that generation.
+Restores the previous generation with health checks and SSH confirmation. When the prompt names both generations, the server checks both numbers under the rollback lock. If either changed while you were deciding, the rollback stops. Run `olym rollback` again to review the new pair. With `-yes`, or if the CLI can only show a generic prompt, the server selects the previous generation under the lock.
+
+Secret values are not versioned per generation. Current secrets stay active. To revert a rotation, update `.env` and run `olym apply`. If secret names or environment mappings differ, rollback refuses to proceed. If store entries are missing, rollback lists them. In either case, apply the `stack.yaml` and `stack.lock` that produced the older generation.
 
 ### Usage
 
@@ -173,7 +177,15 @@ olym rollback [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-uns
 
 ## gc
 
-Executes garbage collection on the target server over SSH. Cleans up older inactive generations, unreferenced store entries, removed-tool secret directories, old logs, and unused Olympus-built images while retaining active and recent generations. Prints a plain-language summary by default, or JSON with `-json`.
+Keeps the current generation and the newest `-keep` generations on the server. Prints a plain-language summary by default. With `--json`, stdout contains one JSON object. An empty collection returns `{"generations":[],"entries":[],"freed_bytes":0}`.
+
+| Field | Former name | Meaning |
+| --- | --- | --- |
+| `generations` | `Generations` | Numbers of removed generation links |
+| `entries` | `Entries` | Names of removed items, including unreferenced store entries, removed-tool secret directories, old logs, old activator binaries and unused Olympus-built images |
+| `freed_bytes` | `Freed` | Sum of deleted regular-file sizes in bytes, excluding Docker image storage |
+
+Scripts must use the new field names. If the server returns an invalid summary, both output modes fail without printing the response.
 
 ### Usage
 
@@ -188,7 +200,7 @@ olym gc [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-de
 - `-activator`: explicit Linux activator binary
 - `-unsafe-dev-activator`: allows an unsigned development activator
 - `-keep`: generations to keep (defaults to `server.keep`, then 5)
-- `-json`: print GC summary as JSON
+- `-json`, `--json` print the collection summary as JSON.
 
 ---
 

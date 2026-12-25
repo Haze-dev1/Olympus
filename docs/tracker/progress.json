@@ -166,7 +166,7 @@
       "status": "done",
       "file": "features/cli-usability.md",
       "updated": "2026-12-25",
-      "summary": "Command help and first-run guidance, command-specific option validation, preserved argument terminators and explicit destroy data-retention wording (ADR 0062). Council UX polish (ADR 0067): OpenCode $schema secret-rewrite guard, live check/update/apply/rollback progress, in-progress status reporting, aligned status table with uptime/ports and Connect/Inspect handoff, plan missing-Docker note and tool details, rollback confirmation + secret caveat, -yes on rollback/destroy, human-readable gc with -json, --version/-v, auto-wired channel token secrets, actionable diagnostics, and tested README/stack-reference quickstarts."
+      "summary": "Command help and first-run guidance, command-specific option validation, preserved argument terminators and explicit destroy data-retention wording (ADR 0062). Council UX polish (ADR 0067): OpenCode $schema guard for current and locked catalogs, live check/update/apply/rollback progress, in-progress status reporting, aligned status table with uptime/ports and shell-quoted Connect/Inspect commands, plan missing-Docker note and tool details, rollback confirmation checked under lock + secret caveat, -yes on rollback/destroy, human-readable gc with validated -json (generations, entries, freed_bytes), --version/-v, auto-wired channel token secrets, actionable diagnostics, and tested README/stack-reference quickstarts."
     }
   },
   "decisions": [

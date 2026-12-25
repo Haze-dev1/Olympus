@@ -179,6 +179,9 @@ type pending struct {
 	Nonce   string `json:"nonce"`
 }
 
+// ErrRollbackChanged means the generations shown at the prompt are stale.
+var ErrRollbackChanged = errors.New("rollback generations changed while awaiting approval. Run olym rollback again to review them")
+
 // ErrNoPrevious reports that there is nothing to roll back to (exit code 1).
 var ErrNoPrevious = errors.New("activate: no previous generation")
 
@@ -234,21 +237,28 @@ func (e *RollbackFailedError) Error() string {
 // Unwrap exposes both causes.
 func (e *RollbackFailedError) Unwrap() []error { return []error{e.Activation, e.Rollback} }
 
+// RollbackPair identifies the generations approved at the rollback prompt.
+// The zero value leaves selection to the activator under its lock.
+type RollbackPair struct {
+	Current, Target int
+}
+
 // Activator performs one activation, rollback or collection at a time under
 // Root. Zero values fall back to the defaults; Runner and Health are required.
 type Activator struct {
-	Request         string
-	Payload         string  // optional unique basename under root; never a secret value
-	ExpectedCurrent *string // optional compare under activation lock
-	Root            string
-	Runner          Runner
-	Checker         HealthChecker
-	Health          HealthSource
-	Clock           Clock
-	Log             io.Writer // optional second log sink, for example stdout
-	ConfirmTimeout  time.Duration
-	PollInterval    time.Duration
-	RetryInterval   time.Duration
+	Request          string
+	Payload          string  // optional unique basename under root; never a secret value
+	ExpectedCurrent  *string // optional compare under activation lock
+	ExpectedRollback RollbackPair
+	Root             string
+	Runner           Runner
+	Checker          HealthChecker
+	Health           HealthSource
+	Clock            Clock
+	Log              io.Writer // optional second log sink, for example stderr
+	ConfirmTimeout   time.Duration
+	PollInterval     time.Duration
+	RetryInterval    time.Duration
 
 	removeConfirm func() error // test hook to simulate clearConfirm failure
 	mu            sync.Mutex
@@ -549,12 +559,18 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if a.ExpectedRollback.Current != 0 && (!ok || n != a.ExpectedRollback.Current) {
+		return ErrRollbackChanged
+	}
 	if !ok {
 		return fmt.Errorf("%w: no generation is current", ErrNoPrevious)
 	}
 	prev, pn, ok, err := a.previous(n)
 	if err != nil {
 		return err
+	}
+	if a.ExpectedRollback.Target != 0 && (!ok || pn != a.ExpectedRollback.Target) {
+		return ErrRollbackChanged
 	}
 	if !ok {
 		return fmt.Errorf("%w: %s is the first generation", ErrNoPrevious, cur.id)

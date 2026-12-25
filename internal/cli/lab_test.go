@@ -211,6 +211,9 @@ func runLabM1(t *testing.T, afterFirstApply func(*testing.T, string, func(string
 		if code != want {
 			t.Fatalf("%s: exit %d, want %d: %s%s", command, code, want, b, stderr.Bytes())
 		}
+		if command == "rollback" && !strings.Contains(stderr.String(), "Roll back from generation 2 to generation 1?") {
+			t.Fatal("rollback prompt did not name the generations")
+		}
 		t.Logf("%s: exit %d", command, code)
 		return string(b)
 	}
@@ -509,7 +512,11 @@ templates:
 	if !bytes.Equal(runRemote("cat", journal), journalBefore) || string(runRemote("readlink", "-f", "/var/lib/olympus/current")) != before {
 		t.Fatal("status changed the interrupted journal or current")
 	}
-	run("gc", 0, "-keep", "2", "-activator", binary)
+	// Recovery logs lines, which must stay out of the JSON result.
+	var collected activate.GCResult
+	if gcJSON := run("gc", 0, "--json", "-keep", "2", "-activator", binary); json.Unmarshal([]byte(gcJSON), &collected) != nil {
+		t.Fatalf("gc JSON is mixed with log lines: %s", gcJSON)
+	}
 	if json.Unmarshal(runRemote("cat", journal), &orphan) != nil || orphan.Status != activate.StatusRolledBack || string(runRemote("readlink", "-f", "/var/lib/olympus/current")) != before {
 		t.Fatal("gc did not recover the interrupted activation")
 	}

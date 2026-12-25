@@ -337,8 +337,8 @@ func TestDiagnosticsLoadedRecipe(t *testing.T) {
 		t.Fatal("missing recipe accepted")
 	}
 	for _, e := range errors {
-		if e.Line < 1 || e.Column < 1 {
-			t.Fatal(e)
+		if got, want := e.Error(), `research: recipe "observatory" not found`; got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 }
