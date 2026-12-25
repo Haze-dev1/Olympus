@@ -85,3 +85,19 @@ Three independent Council members (Claude Opus 5.6, Codex GPT-6.2-Sol, Antigravi
 - The `full-stack` and `05-multi-agent-team` examples no longer give OpenCode the `npx` GitHub MCP, because its image has no `npx`. `full-stack` also drops OpenCode's now unused `github-token`. The README quickstart states the limit.
 - No new ADR: these correct behaviour already described by ADR 0067.
 - Verification (macOS arm64): `go build`, `go vet ./...`, `go vet -tags=lab ./...`, `go test -count=1 ./...`, `go test -race -short -count=1 ./...`, `gofmt -l .`, `scripts/check-links.py` and the `progress.json` parse pass. The updated plan test fails against the old `add` check. Not run: `golangci-lint` (not installed locally; left to CI) and the lab VM.
+
+### Round 2 follow-ups, second pass (2026-12-25, #105)
+
+- The CLI fills missing or null OpenCode `$schema` values even with no MCPs selected, including for locked catalogs that predate the template fix. It preserves nonblank strings and rejects blank strings, booleans, numbers, arrays, objects and malformed JSON without quoting input. Reapply with the updated CLI and rotate any previously exposed credentials.
+- The numbered rollback prompt runs before upload. The activator checks both approved generation numbers under lock before starting Compose. A stale pair produces retry advice through the detached service exit status. `--yes` skips the lookup. A failed lookup or dangling target gives a generic prompt. Neither path pins a pair.
+- GC logs go to stderr. Both CLI modes reject malformed results without printing the raw response. JSON uses `generations`, `entries` and `freed_bytes`, with empty arrays for an empty collection. The byte count excludes Docker image storage.
+- The SSH examples in status and apply preserve the SSH key and custom known-hosts file through shell and SSH option parsing. Inspection uses the first listed tool. Missing recipe and skill diagnostics omit fictitious positions.
+- Amended the same-day, unreleased ADR 0067 in place for rollback approval, JSON fields, SSH formatting and the managed-config guard. No new ADR or milestone change.
+
+#### Verification on macOS arm64, Go 1.27.3
+
+- Focused tests passed for approval flags and drift refusal, lock contention, sudo and failed lookups, missing store entries, schema validation, populated and malformed GC responses in both modes, SSH formatting and diagnostics. An offline `ssh -G -F /dev/null` check confirmed the known-hosts quoting for spaces, quotes, backslashes and percent signs.
+- Passed `go build -o /tmp/olym-105 ./cmd/olym/` (temporary binary removed), `go vet ./...`, `go vet -tags=lab ./...`, `go test -count=1 ./...` and `go test -race -short -count=1 ./...`. `gofmt -l .` printed nothing.
+- The standalone linter was unavailable. Ran the CI pin via `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...`. The first run flagged the generation list loop. Switched to `strings.FieldsSeq` and reran with zero issues.
+- `python3 scripts/check-links.py` checked 72 Markdown files. `python3 -m json.tool docs/tracker/progress.json` and `git diff --check` passed.
+- Added lab assertions for the numbered rollback prompt and clean GC JSON during interrupted activation recovery. QEMU was unavailable, so the lab was vetted only. No live VPS, live OpenCode request or release-bundle test was run.

@@ -94,8 +94,10 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 
 | Case | Intended behaviour |
 | --- | --- |
+| The current or target generation changes after the numbered rollback prompt | Compare both numbers under lock before starting Compose. Refuse the stale approval and ask the operator to rerun `olym rollback`. |
 | `rollback` with no previous generation | Fail; say there is nothing to roll back to |
 | `rollback` to a generation whose store entries `gc` deleted | Fail before changing anything; name every missing store entry and its tool; suggest re-applying the `stack.yaml` and `stack.lock` that produced that generation |
+| The activator returns malformed or log-contaminated GC output | Fail in both human and JSON modes. Keep stdout empty and omit the response from the diagnostic. |
 | `gc` | Never deletes entries used by `current` or the previous kept generations; reports space freed |
 | Two runs render the same stack | Byte-identical generation and hashes (test for purity) |
 | Only a secret value changed in `.env` | Hash unchanged; `plan` reports a secret change for that tool and `apply` restarts only it; a failed revert recreates the previous generation's tools whose values it restored |

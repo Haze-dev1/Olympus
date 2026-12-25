@@ -21,9 +21,9 @@ type imagePruner interface {
 
 // GCResult reports what a collection removed.
 type GCResult struct {
-	Generations []int    // numbers whose links were removed
-	Entries     []string // store, secret, log, binary and built-image entries that were removed
-	Freed       int64    // bytes freed
+	Generations []int    `json:"generations"` // numbers whose links were removed
+	Entries     []string `json:"entries"`     // store, secret, log, binary and built-image entries that were removed
+	Freed       int64    `json:"freed_bytes"` // bytes freed
 }
 
 // GC keeps the newest keep generations plus the current one and deletes only
@@ -31,7 +31,8 @@ type GCResult struct {
 // logs, old activator binaries, and unused Olympus-built images (TRD 8.6, A11).
 // Volumes are never touched.
 func (a *Activator) GC(ctx context.Context, keep int) (GCResult, error) {
-	var result GCResult
+	// Non-nil slices, so JSON readers get [] rather than null.
+	result := GCResult{Generations: []int{}, Entries: []string{}}
 	if keep < 1 {
 		return result, fmt.Errorf("activate: keep must be at least 1, got %d", keep)
 	}

@@ -147,7 +147,7 @@ func Load(s *stack.Stack, root, stackDir string) (Inputs, []schema.Diagnostic) {
 	}
 	for _, skill := range s.Skills {
 		if !recipe.SafeRelative(skill) {
-			errors = append(errors, schema.Diagnostic{File: "stack.yaml", Line: 1, Column: 1, Message: "skill must be a confined relative path"})
+			errors = append(errors, schema.Diagnostic{File: "stack.yaml", Message: "skill must be a confined relative path"})
 			continue
 		}
 		files := map[string][]byte{}
@@ -178,7 +178,7 @@ func Load(s *stack.Stack, root, stackDir string) (Inputs, []schema.Diagnostic) {
 			return nil
 		})
 		if e != nil || files["SKILL.md"] == nil {
-			errors = append(errors, schema.Diagnostic{File: "stack.yaml", Line: 1, Column: 1, Message: "cannot load confined skill with SKILL.md"})
+			errors = append(errors, schema.Diagnostic{File: "stack.yaml", Message: "cannot load confined skill with SKILL.md"})
 		} else {
 			in.Skills[skill] = files
 		}
@@ -404,6 +404,16 @@ func Build(in Inputs) (*generation.Generation, error) {
 		if r.Supports.MCPs != nil {
 			if err = set(*r.Supports.MCPs, mcps); err != nil {
 				return nil, err
+			}
+			// Without $schema, OpenCode rewrites this file with expanded secrets.
+			// Guard here too, because a locked catalog may have the old template.
+			if r.Supports.MCPs.Style == "opencode" {
+				doc := managed[r.Supports.MCPs.File]
+				if doc["$schema"] == nil {
+					doc["$schema"] = "https://opencode.ai/config.json"
+				} else if value, ok := doc["$schema"].(string); !ok || strings.TrimSpace(value) == "" {
+					return nil, fmt.Errorf("%s: OpenCode $schema must be a non-empty string", name)
+				}
 			}
 		} else if len(entry.MCPs) > 0 {
 			g.Warnings = append(g.Warnings, name+": recipe does not support MCP servers; skipped")

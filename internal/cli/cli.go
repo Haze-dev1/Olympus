@@ -244,7 +244,7 @@ func prepare(ctx context.Context, s *stack.Stack, file, local, command string, o
 			sb.WriteString(d.Error())
 			sb.WriteByte('\n')
 		}
-		return empty, errors.New(sb.String())
+		return empty, errors.New(strings.TrimSuffix(sb.String(), "\n"))
 	}
 	inputs.Revision = revision
 	if pinned != nil && !refresh {

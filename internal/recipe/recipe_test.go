@@ -99,4 +99,7 @@ func TestMissingRecipeSuggestion(t *testing.T) {
 	if len(d.Errors) != 1 || !strings.Contains(d.Errors[0].Message, "closest recipe: observatory") {
 		t.Fatal(d.Errors)
 	}
+	if strings.Contains(d.Errors[0].Error(), ":1:1") {
+		t.Errorf("got %q, want no position for a missing file", d.Errors[0].Error())
+	}
 }

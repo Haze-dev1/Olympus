@@ -2,10 +2,10 @@ package remote
 
 import "strings"
 
-// quote returns s as a single POSIX shell word. Single quotes protect
+// Quote returns s as a single POSIX shell word. Single quotes protect
 // everything inside them; an embedded single quote closes the quotes, escapes
 // the quote and reopens them.
-func quote(s string) string {
+func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
@@ -14,7 +14,7 @@ func quote(s string) string {
 func joinArgs(args []string) string {
 	quoted := make([]string, len(args))
 	for i, arg := range args {
-		quoted[i] = quote(arg)
+		quoted[i] = Quote(arg)
 	}
 	return strings.Join(quoted, " ")
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/Haze-dev1/Olympus/internal/eval"
 	"github.com/Haze-dev1/Olympus/internal/generation"
 	"github.com/Haze-dev1/Olympus/internal/plan"
+	"github.com/Haze-dev1/Olympus/internal/remote"
 	"github.com/Haze-dev1/Olympus/internal/schema"
 	"github.com/Haze-dev1/Olympus/internal/stack"
 )
@@ -210,7 +211,7 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 			var status activate.StatusResult
 			if json.Unmarshal(b, &status) == nil && len(status.Tools) > 0 {
 				fmt.Fprintln(out)
-				printStatusTable(out, status.Tools, in.Stack)
+				printStatusTable(out, status.Tools, in.Stack, known)
 			}
 		}
 	}
@@ -232,10 +233,6 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 			fmt.Fprintln(out, "Cancelled.")
 			return 1
 		}
-	}
-	if command == "rollback" && !yes && !ask("Roll back to the previous generation? (Secret values are not versioned and stay unchanged.)", stderr) {
-		fmt.Fprintln(out, "Cancelled.")
-		return 1
 	}
 	cfg, err := connectionConfig(s, known, stderr)
 	if err != nil {
@@ -269,11 +266,19 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 				return fail(err)
 			}
 		} else {
-			printStatusResult(out, result, s)
+			printStatusResult(out, result, s, known)
 		}
 		return 0
 	}
 	if command == "rollback" {
+		if !yes {
+			current, target := c.RollbackTarget(ctx)
+			if !ask(rollbackPrompt(current, target), stderr) {
+				fmt.Fprintln(out, "Cancelled.")
+				return 1
+			}
+			c.ExpectedRollback = activate.RollbackPair{Current: current, Target: target}
+		}
 		c.Progress = func(msg string) { fmt.Fprintln(stderr, msg) }
 	}
 	if err = c.EnsureDirs(ctx); err != nil {
@@ -286,7 +291,7 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 	switch command {
 	case "rollback":
 		code, e := c.Rollback(ctx)
-		if code == 1 {
+		if code == 1 && !errors.Is(e, activate.ErrRollbackChanged) {
 			// The detached activator returns only an exit code.
 			if missing := c.CheckRollback(ctx); missing != nil {
 				e = missing
@@ -314,20 +319,9 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		if e != nil {
 			return fail(e)
 		}
-		if jsonOutput {
-			if _, err = out.Write(b); err != nil {
-				return fail(err)
-			}
-			return 0
+		if err := printGCResult(out, b, keep, jsonOutput); err != nil {
+			return fail(err)
 		}
-		var res activate.GCResult
-		if json.Unmarshal(b, &res) != nil {
-			if _, err = out.Write(b); err != nil {
-				return fail(err)
-			}
-			return 0
-		}
-		fmt.Fprintln(out, formatGCResult(res, keep))
 	case "destroy":
 		volumes, e := c.Destroy(ctx, data)
 		if e != nil {
@@ -336,6 +330,15 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		fmt.Fprintln(out, destroyedMessage(data, volumes))
 	}
 	return 0
+}
+
+// rollbackPrompt names both generations when the server reported them.
+func rollbackPrompt(current, target int) string {
+	question := "Roll back to the previous generation?"
+	if target > 0 {
+		question = fmt.Sprintf("Roll back from generation %d to generation %d?", current, target)
+	}
+	return question + " (Secret values are not versioned and stay unchanged.)"
 }
 
 // destroyedMessage says what destroy removed and names the volumes it kept.
@@ -415,7 +418,7 @@ func enrichPlanDetails(diff *plan.Diff, in eval.Inputs) {
 	}
 }
 
-func printStatusResult(out io.Writer, result activate.StatusResult, s *stack.Stack) {
+func printStatusResult(out io.Writer, result activate.StatusResult, s *stack.Stack, known string) {
 	if result.InProgress != "" {
 		fmt.Fprintln(out, result.InProgress)
 		if len(result.Tools) == 0 {
@@ -431,10 +434,10 @@ func printStatusResult(out io.Writer, result activate.StatusResult, s *stack.Sta
 		fmt.Fprintln(out, "No tools deployed.")
 		return
 	}
-	printStatusTable(out, result.Tools, s)
+	printStatusTable(out, result.Tools, s, known)
 }
 
-func printStatusTable(out io.Writer, tools []activate.ToolStatus, s *stack.Stack) {
+func printStatusTable(out io.Writer, tools []activate.ToolStatus, s *stack.Stack, known string) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "TOOL\tSTATE\tHEALTH\tUPTIME\tPORTS\tGEN")
 	for _, r := range tools {
@@ -452,14 +455,20 @@ func printStatusTable(out io.Writer, tools []activate.ToolStatus, s *stack.Stack
 	if s == nil || s.Server.Host == "" {
 		return
 	}
-	sshBase := sshBaseCommand(s)
+	sshBase, destination := sshBaseCommand(s, known)
 	var connects []string
 	for _, r := range tools {
 		for _, p := range r.Ports {
-			if hostPort, ok := strings.CutPrefix(p, "127.0.0.1:"); ok {
-				connects = append(connects, fmt.Sprintf("  %-10s %s -L %s:127.0.0.1:%s  (then open http://127.0.0.1:%s)", r.Name, sshBase, hostPort, hostPort, hostPort))
-			} else if hostPort, ok := strings.CutPrefix(p, "0.0.0.0:"); ok {
-				connects = append(connects, fmt.Sprintf("  %-10s http://%s:%s (public)", r.Name, s.Server.Host, hostPort))
+			host, port, _ := strings.Cut(p, ":")
+			hostPort, err := strconv.ParseUint(port, 10, 16)
+			if err != nil || hostPort == 0 {
+				continue
+			}
+			switch host {
+			case "127.0.0.1":
+				connects = append(connects, fmt.Sprintf("  %-10s %s -L %d:127.0.0.1:%d %s  (then open http://127.0.0.1:%d)", r.Name, sshBase, hostPort, hostPort, destination, hostPort))
+			case "0.0.0.0":
+				connects = append(connects, fmt.Sprintf("  %-10s http://%s:%d (public)", r.Name, s.Server.Host, hostPort))
 			}
 		}
 	}
@@ -469,34 +478,49 @@ func printStatusTable(out io.Writer, tools []activate.ToolStatus, s *stack.Stack
 			fmt.Fprintln(out, line)
 		}
 	}
-	sudo := "sudo "
-	if s.Server.User == "root" {
-		sudo = ""
+	if len(tools) == 0 || !stack.ValidName(tools[0].Name) {
+		return
 	}
-	sampleTool := "<tool>"
-	if len(tools) == 1 {
-		sampleTool = tools[0].Name
+	sudo := ""
+	if s.Server.User != "" && s.Server.User != "root" {
+		sudo = "sudo "
 	}
 	fmt.Fprintln(out, "\nInspect:")
-	fmt.Fprintf(out, "  logs   %s '%sdocker compose -p olympus -f /var/lib/olympus/current/compose.yaml logs -f %s'\n", sshBase, sudo, sampleTool)
-	fmt.Fprintf(out, "  shell  %s -t '%sdocker compose -p olympus -f /var/lib/olympus/current/compose.yaml exec %s sh'\n", sshBase, sudo, sampleTool)
+	fmt.Fprintf(out, "  logs   %s %s '%sdocker compose -p olympus -f /var/lib/olympus/current/compose.yaml logs -f %s'\n", sshBase, destination, sudo, tools[0].Name)
+	fmt.Fprintf(out, "  shell  %s -t %s '%sdocker compose -p olympus -f /var/lib/olympus/current/compose.yaml exec %s sh'\n", sshBase, destination, sudo, tools[0].Name)
 }
 
-func sshBaseCommand(s *stack.Stack) string {
+func sshBaseCommand(s *stack.Stack, known string) (options, destination string) {
 	user := s.Server.User
 	if user == "" {
 		user = "root"
 	}
-	var parts []string
-	parts = append(parts, "ssh")
+	parts := []string{"ssh"}
 	if s.Server.Port != 0 && s.Server.Port != 22 {
 		parts = append(parts, "-p", strconv.Itoa(s.Server.Port))
 	}
-	if s.Server.SSHKey != "" && !strings.ContainsAny(s.Server.SSHKey, " \t\n\r'\"") {
-		parts = append(parts, "-i", s.Server.SSHKey)
+	if s.Server.SSHKey != "" {
+		parts = append(parts, "-i", remote.Quote(s.Server.SSHKey))
 	}
-	parts = append(parts, user+"@"+s.Server.Host)
-	return strings.Join(parts, " ")
+	if known != "" {
+		// OpenSSH parses -o as a config line after the shell removes its quotes.
+		path := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(known)
+		parts = append(parts, "-o", "UserKnownHostsFile="+remote.Quote(`"`+path+`"`))
+	}
+	return strings.Join(parts, " "), user + "@" + s.Server.Host
+}
+
+func printGCResult(out io.Writer, b []byte, keep int, jsonOutput bool) error {
+	// A missing or null count must not look like a successful empty collection.
+	res := activate.GCResult{Freed: -1}
+	if json.Unmarshal(b, &res) != nil || res.Generations == nil || res.Entries == nil || res.Freed < 0 {
+		return errors.New("invalid server GC result")
+	}
+	if jsonOutput {
+		return json.NewEncoder(out).Encode(res)
+	}
+	_, err := fmt.Fprintln(out, formatGCResult(res, keep))
+	return err
 }
 
 func formatGCResult(res activate.GCResult, keep int) string {

@@ -114,7 +114,8 @@ func Load(root, name string) (*Recipe, *schema.Document) {
 		if best != "" {
 			message += "; closest recipe: " + best
 		}
-		d.Add("", message)
+		// The file does not exist, so there is no position to report.
+		d.Errors = append(d.Errors, schema.Diagnostic{File: file, Message: message})
 		return nil, d
 	}
 	r, d := Parse(file, b)

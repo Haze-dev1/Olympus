@@ -28,12 +28,12 @@ func TestQuoteRoundTripsThroughSh(t *testing.T) {
 		"%s",
 	}
 	for _, in := range inputs {
-		out, err := exec.Command("/bin/sh", "-c", "printf %s "+quote(in)).Output()
+		out, err := exec.Command("/bin/sh", "-c", "printf %s "+Quote(in)).Output()
 		if err != nil {
-			t.Fatalf("quote(%q): %v", in, err)
+			t.Fatalf("Quote(%q): %v", in, err)
 		}
 		if string(out) != in {
-			t.Errorf("quote(%q) round-tripped to %q", in, out)
+			t.Errorf("Quote(%q) round-tripped to %q", in, out)
 		}
 	}
 }

@@ -23,7 +23,7 @@ func SHA256Sums(ctx context.Context, run func(context.Context, []string) ([]byte
 	for len(paths) > 0 {
 		n, size := 0, 0
 		for n < len(paths) {
-			size += len(quote(paths[n])) + 1
+			size += len(Quote(paths[n])) + 1
 			if n > 0 && size > maxHashCommand {
 				break
 			}

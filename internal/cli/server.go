@@ -54,6 +54,8 @@ func server(args []string, out, stderr io.Writer) int {
 	payload := flags.String("payload", "", "secrets payload basename")
 	timeout := flags.Duration("confirm-timeout", activate.DefaultConfirmTimeout, "confirmation timeout")
 	expected := flags.String("expected-current", "", "expected current id")
+	currentGen := flags.Int("expected-current-gen", 0, "approved current generation")
+	targetGen := flags.Int("expected-target-gen", 0, "approved rollback target")
 	keep := flags.Int("keep", activate.DefaultKeep, "generations to keep")
 	data := flags.Bool("delete-data", false, "delete data")
 	check := flags.Bool("check", false, "only report store entries a rollback would miss")
@@ -72,7 +74,8 @@ func server(args []string, out, stderr io.Writer) int {
 		return 1
 	}
 	runner := activate.Compose{}
-	a := activate.Activator{Runner: runner, Checker: activate.Checker{Runner: runner}, Health: storeManifest(activate.DefaultRoot), Log: out, Request: *request, Payload: *payload, ConfirmTimeout: *timeout}
+	// The CLI parses stdout as the command result, so log lines go to stderr.
+	a := activate.Activator{Runner: runner, Checker: activate.Checker{Runner: runner}, Health: storeManifest(activate.DefaultRoot), Log: stderr, Request: *request, Payload: *payload, ConfirmTimeout: *timeout}
 	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "expected-current" {
 			a.ExpectedCurrent = expected
@@ -103,6 +106,10 @@ func server(args []string, out, stderr io.Writer) int {
 			}
 			break
 		}
+		if (*currentGen != 0 || *targetGen != 0) && (*targetGen <= 0 || *currentGen <= *targetGen) {
+			return 1
+		}
+		a.ExpectedRollback = activate.RollbackPair{Current: *currentGen, Target: *targetGen}
 		err = a.Rollback(ctx)
 	case "gc":
 		if flags.NArg() != 0 {
@@ -158,6 +165,10 @@ func serverExit(err error, stderr io.Writer) int {
 	}
 	// Errors from payload decoding may include input bytes. Keep the CLI output
 	// generic; the activator log contains only validated operational events.
+	if errors.Is(err, activate.ErrRollbackChanged) {
+		fmt.Fprintln(stderr, activate.ErrRollbackChanged)
+		return 8
+	}
 	if errors.Is(err, activate.ErrNoPrevious) {
 		fmt.Fprintln(stderr, err)
 		return 6

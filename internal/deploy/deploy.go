@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +53,7 @@ type Client struct {
 	checksum         string
 	payload          string
 	ExpectedCurrent  *string
+	ExpectedRollback activate.RollbackPair
 	ConfirmTimeout   string
 	ReleaseChecksums map[string]string
 	// UnsafeDevActivator is the explicit -unsafe-dev-activator opt-in. A
@@ -574,6 +576,10 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 		}
 		args = append(args, id)
 	}
+	if command == "rollback" && c.ExpectedRollback != (activate.RollbackPair{}) {
+		args = append(args, "-expected-current-gen", strconv.Itoa(c.ExpectedRollback.Current),
+			"-expected-target-gen", strconv.Itoa(c.ExpectedRollback.Target))
+	}
 	if _, err = c.run(ctx, args, nil); err != nil {
 		return 1, err
 	}
@@ -644,6 +650,8 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 				}
 			case "3":
 				return 3, errors.New("deploy: activation failed; server rolled back")
+			case "8":
+				return 1, activate.ErrRollbackChanged
 			case "7": // the activator's code for 3 caused by a full disk
 				return 3, fmt.Errorf("deploy: activation failed; server rolled back: %w", activate.ErrDiskFull)
 			case "4":

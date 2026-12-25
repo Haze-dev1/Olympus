@@ -533,3 +533,49 @@ func TestBuildMCPBearerAndEnvTranslation(t *testing.T) {
 		}
 	})
 }
+
+// A locked or default catalog can predate the $schema line in the template.
+func TestBuildOpenCodeSchema(t *testing.T) {
+	const standard = "https://opencode.ai/config.json"
+	const invalid = "opencode: OpenCode $schema must be a non-empty string"
+	for _, tc := range []struct {
+		name, template, want, wantErr string
+		noMCPs                        bool
+	}{
+		{name: "missing", template: "{}", want: standard},
+		{name: "null", template: `{"$schema": null}`, want: standard},
+		{name: "no MCPs", template: "{}", noMCPs: true, want: standard},
+		{name: "recipe value kept", template: `{"$schema": "https://example.test/own.json"}`, want: "https://example.test/own.json"},
+		{name: "empty", template: `{"$schema": ""}`, wantErr: invalid},
+		{name: "blank", template: `{"$schema": " "}`, wantErr: invalid},
+		{name: "boolean", template: `{"$schema": false}`, wantErr: invalid},
+		{name: "number", template: `{"$schema": 1}`, wantErr: invalid},
+		{name: "array", template: `{"$schema": []}`, wantErr: invalid},
+		{name: "object", template: `{"$schema": {"private":"OLYM_SENTINEL"}}`, wantErr: invalid},
+		{name: "malformed", template: `{"$schema": OLYM_SENTINEL}`, wantErr: "opencode: invalid structured template"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := realInputs(t)
+			if tc.noMCPs {
+				tool := in.Stack.Agents["opencode"]
+				tool.MCPs = nil
+				in.Stack.Agents["opencode"] = tool
+			}
+			in.Templates["opencode"]["opencode.json.tmpl"] = []byte(tc.template)
+			g, err := Build(in)
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Errorf("got %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := object(t, mustUnmarshal(t, "json", toolFile(t, g, "opencode", "/root/.config/opencode/opencode.json")), "opencode config")
+			if got := doc["$schema"]; got != tc.want {
+				t.Errorf("got $schema %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
