@@ -410,9 +410,7 @@ func enrichPlanDetails(diff *plan.Diff, in eval.Inputs) {
 		} else if skillCount > 1 {
 			parts = append(parts, fmt.Sprintf("%d skills", skillCount))
 		}
-		for _, chName := range schema.Keys(tool.Channels) {
-			parts = append(parts, chName)
-		}
+		parts = append(parts, schema.Keys(tool.Channels)...)
 		ch.Detail = strings.Join(parts, ", ")
 	}
 }
