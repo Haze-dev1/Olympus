@@ -70,6 +70,7 @@ New ADRs go at the end, take the next number and follow the [template](#template
 | [0062](#0062-validate-cli-options-per-command) | Validate CLI options per command | Accepted |
 | [0063](#0063-harden-generation-and-activation-from-the-pre-v1-review) | Harden generation and activation from the pre-v1 review | Accepted, amends 0015, 0017 and 0030 |
 | [0064](#0064-expose-pending-activation-recovery-to-status-and-apply) | Expose pending activation recovery to status and apply | Accepted |
+| [0065](#0065-treat-api-key-secrets-as-the-provider-login) | Treat API key secrets as the provider login | Accepted |
 
 ## 0001. Record architecture decisions as ADRs in this repo
 
@@ -1967,6 +1968,31 @@ Include `recovery_required` in the status JSON whenever an uncommitted activatio
 
 - **Report every live journal as interrupted:** misstates an activation that still has a live owner.
 - **Skip the no-op shortcut unconditionally:** needlessly uploads and reactivates clean, unchanged stacks.
+
+## 0065. Treat API key secrets as the provider login
+
+- **Status:** Accepted
+- **Date:** 2026-12-25
+
+### Context
+
+Claude Code, Codex and similar tools start without a key and wait for an interactive login. `plan` should warn about that, but a recipe does not say which of its secrets logs the tool in. All recipe secrets are optional, and a `github-token` does not log a tool in to its model provider.
+
+### Decision
+
+A recipe secret delivered as an environment variable ending in `_API_KEY` is a provider key. When a recipe declares at least one and the stack gives none of them, `plan` and the `apply` preview warn that the tool will start logged out. The warning never blocks and does not change exit codes. The recipe format does not change.
+
+### Consequences
+
+- The rule covers every shipped recipe that takes a provider key, and names no tool in the code.
+- Recipe authors must keep provider keys on `*_API_KEY` variables. A login token under another name gets no warning, and an unrelated `*_API_KEY` secret would cause a wrong one.
+- The CLI does not check for a login already saved in the tool's volume, so the warning repeats on later plans and says that a saved login still works.
+
+### Alternatives considered
+
+- **Add a `login` field to recipe secrets:** precise, but the recipe schema rejects unknown keys, so an older CLI could not read a newer catalog. Worth revisiting when a recipe breaks the naming rule.
+- **List tool names in the CLI:** every new recipe would need a code change.
+- **Warn about every secret not given:** `github-token` is often left out on purpose, so the warning would be noise.
 
 ## Template
 

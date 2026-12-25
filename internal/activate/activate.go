@@ -168,6 +168,31 @@ type pending struct {
 // ErrNoPrevious reports that there is nothing to roll back to (exit code 1).
 var ErrNoPrevious = errors.New("activate: no previous generation")
 
+// ErrDiskFull reports that images could not be pulled or built because the
+// server has no free disk space.
+var ErrDiskFull = errors.New("no space left on device while pulling or building images; " +
+	"free disk space on the server, for example with olym gc or docker image prune, then try again")
+
+// diskFull marks an image error caused by a full disk with ErrDiskFull.
+func diskFull(err error) error {
+	if strings.Contains(strings.ToLower(err.Error()), noSpace) {
+		return fmt.Errorf("%w: %w", ErrDiskFull, err)
+	}
+	return err
+}
+
+// MissingStoreError reports store entries a generation needs that are no
+// longer on the server. Entries hold store paths and tool names only (A1).
+type MissingStoreError struct {
+	Generation string   `json:"generation"`
+	Entries    []string `json:"entries"`
+}
+
+func (e *MissingStoreError) Error() string {
+	return fmt.Sprintf("activate: generation %s cannot start; missing on the server: %s; run olym apply with the stack.yaml and stack.lock that produced it",
+		e.Generation, strings.Join(e.Entries, ", "))
+}
+
 // RolledBackError reports that activation failed after the server was touched
 // and is back on the previous generation (exit code 3).
 type RolledBackError struct {
@@ -547,6 +572,21 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	return nil
 }
 
+// CheckRollback returns a MissingStoreError when the previous generation can
+// no longer start. It takes no lock and changes nothing, so the CLI can explain
+// a rollback that the detached activator refused.
+func (a *Activator) CheckRollback() error {
+	_, n, ok, err := a.current()
+	if err != nil || !ok {
+		return err
+	}
+	prev, _, ok, err := a.previous(n)
+	if err != nil || !ok {
+		return err
+	}
+	return a.checkFiles(prev)
+}
+
 // PayloadPath is where the CLI writes the secrets payload (TRD 8.4). The
 // activator deletes it as soon as it has read it.
 func (a *Activator) PayloadPath() string {
@@ -563,10 +603,10 @@ func (a *Activator) start(ctx context.Context, t target) error {
 func (a *Activator) startWithSecrets(ctx context.Context, t target, changed []string) error {
 	file := t.composeFile()
 	if err := a.Runner.Pull(ctx, file); err != nil {
-		return fmt.Errorf("pull images for %s: %w", t.id, err)
+		return fmt.Errorf("pull images for %s: %w", t.id, diskFull(err))
 	}
 	if err := a.Runner.Build(ctx, file); err != nil {
-		return fmt.Errorf("build images for %s: %w", t.id, err)
+		return fmt.Errorf("build images for %s: %w", t.id, diskFull(err))
 	}
 	if len(changed) > 0 {
 		a.logf("recreating %s for changed secrets", strings.Join(changed, ", "))
@@ -896,13 +936,22 @@ func (a *Activator) load(id string) (target, error) {
 // checkFiles verifies the store holds every file a generation mounts. Only
 // starting a generation needs them; teardown and recovery do not.
 func (a *Activator) checkFiles(t target) error {
+	var missing []string
 	for _, tool := range schema.Keys(t.manifest.Tools) {
 		entry := t.manifest.Tools[tool]
 		for p := range entry.Files {
-			if _, err := os.Stat(filepath.Join(a.root(), "store", entry.Hash, "files", p)); err != nil {
-				return fmt.Errorf("activate: generation %s is missing files of %s; run olym apply again: %w", t.id, tool, err)
+			_, err := os.Stat(filepath.Join(a.root(), "store", entry.Hash, "files", p))
+			if errors.Is(err, os.ErrNotExist) {
+				missing = append(missing, fmt.Sprintf("store/%s (%s)", entry.Hash, tool))
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("activate: check the files of %s in generation %s: %w", tool, t.id, err)
 			}
 		}
+	}
+	if len(missing) > 0 {
+		return &MissingStoreError{Generation: t.id, Entries: missing}
 	}
 	return nil
 }
@@ -942,11 +991,17 @@ func (a *Activator) previous(n int) (target, int, bool, error) {
 			continue
 		}
 		t, ok, err := a.number(candidate)
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return target{}, 0, false, err
 		}
-		if !ok {
-			return target{}, 0, false, fmt.Errorf("activate: generations/%d is missing its store entry", candidate)
+		if err != nil || !ok {
+			// The link outlives its target, so it still names the entry.
+			dst, err := os.Readlink(filepath.Join(a.generationsDir(), strconv.Itoa(candidate)))
+			if err != nil {
+				return target{}, 0, false, fmt.Errorf("activate: read generations/%d: %w", candidate, err)
+			}
+			entry := filepath.Base(dst)
+			return target{}, 0, false, &MissingStoreError{Generation: strings.TrimPrefix(entry, "gen-"), Entries: []string{"store/" + entry}}
 		}
 		return t, candidate, true, nil
 	}

@@ -610,6 +610,8 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 				}
 			case "3":
 				return 3, errors.New("deploy: activation failed; server rolled back")
+			case "7": // the activator's code for 3 caused by a full disk
+				return 3, fmt.Errorf("deploy: activation failed; server rolled back: %w", activate.ErrDiskFull)
 			case "4":
 				return 4, errors.New("deploy: another olym run holds the server lock; try again when it finishes")
 			case "6":

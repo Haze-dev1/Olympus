@@ -135,6 +135,9 @@ func (c Compose) bin() string {
 	return c.Bin
 }
 
+// noSpace is how Docker reports a full disk.
+const noSpace = "no space left on device"
+
 // run retains only known diagnostic phrases. Docker can echo credentials,
 // build scripts and arbitrary registry responses even on the final line.
 func (c Compose) run(ctx context.Context, file string, rest ...string) error {
@@ -148,7 +151,7 @@ func (c Compose) run(ctx context.Context, file string, rest ...string) error {
 		verb := rest[0]
 		tailText := strings.ToLower(string(tail.buf))
 		for _, reason := range []string{
-			"no space left on device", "disk quota exceeded", "too many requests", "toomanyrequests",
+			noSpace, "disk quota exceeded", "too many requests", "toomanyrequests",
 			"rate limit", "429 too many requests", "pull access denied", "unauthorized", "manifest unknown", "no matching manifest",
 			"address already in use", "port is already allocated", "connection refused", "i/o timeout",
 			"context deadline exceeded", "permission denied", "cannot connect to the docker daemon",

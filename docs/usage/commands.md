@@ -84,6 +84,8 @@ Evaluates the desired generation locally, connects to the target server over SSH
 
 For changed YAML, TOML and JSON configuration, the diff can show escaped key paths. Use this detail only for formats whose keys are safe metadata. If the installed activator cannot be verified or cannot supply a verified file within the read budget, the diff shows the file path.
 
+If a tool's recipe takes a provider key, such as `model-key`, and the stack gives none, `plan` warns that the tool will start logged out until you log in interactively. The warning does not block `apply` or change the exit code.
+
 When `--detailed-exitcode` is passed, `olym plan` exits with status code `2` if differences are detected, or `0` if there are no changes.
 
 ### Usage
@@ -151,7 +153,7 @@ olym status [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsaf
 
 ## rollback
 
-Instructs the server activator over SSH to revert the active generation to the previously deployed generation, restoring container configurations under health-checked supervision. Rollback refuses if a tool's secret names differ between the two generations (secret values are not kept); apply the older stack file instead.
+Instructs the server activator over SSH to revert the active generation to the previously deployed generation, restoring container configurations under health-checked supervision. Rollback refuses if a tool's secret names differ between the two generations (secret values are not kept); apply the older stack file instead. If store entries of the previous generation are missing on the server, rollback changes nothing and names them; apply the `stack.yaml` and `stack.lock` that produced that generation.
 
 ### Usage
 
@@ -190,7 +192,7 @@ olym gc [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-de
 
 ## destroy
 
-Tears down the deployed Olympus Compose project and stops all containers on the target server over SSH. Asks for confirmation before removing containers. The prompt states whether project volumes and server data will be kept or permanently deleted.
+Tears down the deployed Olympus Compose project and stops all containers on the target server over SSH. Asks for confirmation before removing containers. The prompt states whether project volumes and server data will be kept or permanently deleted. When data is kept, the output lists the names of the kept volumes.
 
 ### Usage
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/Haze-dev1/Olympus/internal/activate"
 	"github.com/Haze-dev1/Olympus/internal/remote"
 )
 
@@ -39,13 +40,35 @@ func (c *Client) GC(ctx context.Context, keep int) ([]byte, error) {
 	}
 	return c.run(ctx, []string{c.binary, "gc", "--server", "-keep", strconv.Itoa(keep)}, nil)
 }
-func (c *Client) Destroy(ctx context.Context, data bool) error {
+
+// CheckRollback returns an *activate.MissingStoreError when store entries of
+// the previous generation are gone, and nil when nothing is known to be missing.
+func (c *Client) CheckRollback(ctx context.Context) error {
+	b, err := c.run(ctx, []string{c.binary, "rollback", "--server", "-check"}, nil)
+	var missing activate.MissingStoreError
+	if err != nil || json.Unmarshal(b, &missing) != nil || len(missing.Entries) == 0 {
+		return nil
+	}
+	return &missing
+}
+
+// Destroy removes the project's containers and, with data, its volumes and
+// server state. Otherwise it returns the names of the volumes it kept, or nil
+// when the server could not list them.
+func (c *Client) Destroy(ctx context.Context, data bool) ([]string, error) {
 	args := []string{c.binary, "destroy", "--server"}
 	if data {
 		args = append(args, "--delete-data")
 	}
-	_, err := c.run(ctx, args, nil)
-	return err
+	b, err := c.run(ctx, args, nil)
+	if err != nil || data {
+		return nil, err
+	}
+	var volumes []string
+	if json.Unmarshal(b, &volumes) != nil {
+		return nil, nil
+	}
+	return volumes, nil
 }
 
 // SecretState reads only key material and fingerprints over verified SSH.

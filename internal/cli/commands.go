@@ -131,7 +131,7 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 	diff.SecretChanges(changed)
 	fmt.Fprintf(out, "Plan: stack %q → %s\n", file, snapshot.Server)
 	diff.Print(out)
-	for _, warning := range preflight.Warnings {
+	for _, warning := range append(preflight.Warnings, loginWarnings(in)...) {
 		fmt.Fprintln(out, "Warning:", warning)
 	}
 	if command == "plan" {
@@ -257,6 +257,12 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 	switch command {
 	case "rollback":
 		code, e := c.Rollback(ctx)
+		if code == 1 {
+			// The detached activator returns only an exit code.
+			if missing := c.CheckRollback(ctx); missing != nil {
+				e = missing
+			}
+		}
 		if e != nil {
 			fmt.Fprintln(stderr, e)
 		} else {
@@ -278,14 +284,24 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 			return fail(err)
 		}
 	case "destroy":
-		if err = c.Destroy(ctx, data); err != nil {
-			return fail(err)
+		volumes, e := c.Destroy(ctx, data)
+		if e != nil {
+			return fail(e)
 		}
-		if data {
-			fmt.Fprintln(out, "Destroyed Olympus, including project volumes and server data.")
-		} else {
-			fmt.Fprintln(out, "Destroyed Olympus containers. Project volumes and /var/lib/olympus were kept.")
-		}
+		fmt.Fprintln(out, destroyedMessage(data, volumes))
 	}
 	return 0
+}
+
+// destroyedMessage says what destroy removed and names the volumes it kept.
+func destroyedMessage(data bool, volumes []string) string {
+	switch {
+	case data:
+		return "Destroyed Olympus, including project volumes and server data."
+	case volumes == nil:
+		return "Destroyed Olympus containers. Project volumes and /var/lib/olympus were kept, but the volumes could not be listed."
+	case len(volumes) == 0:
+		return "Destroyed Olympus containers. /var/lib/olympus was kept; there are no project volumes."
+	}
+	return "Destroyed Olympus containers. /var/lib/olympus and these project volumes were kept:\n  " + strings.Join(volumes, "\n  ")
 }

@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/Haze-dev1/Olympus/internal/deploy"
 	"github.com/Haze-dev1/Olympus/internal/eval"
 	"github.com/Haze-dev1/Olympus/internal/recipe"
@@ -37,4 +40,33 @@ func preflightRequest(in eval.Inputs) deploy.PreflightRequest {
 		}
 	}
 	return req
+}
+
+// loginWarnings names the tools that will start logged out: their recipe takes
+// a provider key and the stack gives none. Every recipe secret is optional, so
+// this never blocks. A provider key is a secret delivered as *_API_KEY (ADR 0065).
+func loginWarnings(in eval.Inputs) []string {
+	var warnings []string
+	tools := in.Stack.Tools()
+	for _, name := range schema.Keys(tools) {
+		r := in.Recipes[tools[name].Recipe]
+		if r == nil {
+			continue
+		}
+		var keys []string
+		given := false
+		for _, secret := range schema.Keys(r.Secrets) {
+			if !strings.HasSuffix(r.Secrets[secret].Env, "_API_KEY") {
+				continue
+			}
+			keys = append(keys, secret)
+			if _, ok := tools[name].Secrets[secret]; ok {
+				given = true
+			}
+		}
+		if len(keys) > 0 && !given {
+			warnings = append(warnings, fmt.Sprintf("%s has no provider key (%s) and will start logged out until you log in interactively; a login already saved in its volume still works", name, strings.Join(keys, ", ")))
+		}
+	}
+	return warnings
 }

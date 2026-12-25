@@ -497,10 +497,10 @@ Every secret value read from `.env` is registered with `internal/redact` before 
 | `plan [-known-hosts path] [--detailed-exitcode]` | read | no | Builds in memory and compares the current generation; `-out <file>` saves a version-1 JSON plan; apply rejects a changed desired generation, server current, SSH target or secret fingerprint |
 | `apply [plan-file] [--yes] [-activator path]` | write | yes | Rebuilds, shows the plan and asks y/N; `--yes` skips only that question; detached confirmation remains mandatory |
 | `status [--json]` | read | no | Tool state, health, image, generation number |
-| `rollback` | write | yes | Previous generation, with confirm-or-revert |
+| `rollback` | write | yes | Previous generation, with confirm-or-revert; if its store entries are gone, fails before any change and names them |
 | `update` | no | no | Rewrites `stack.lock` |
 | `gc [-keep N]` | write | yes | Uses server.keep, else 5; section 8.6 |
-| `destroy [--delete-data]` | write | yes | `docker compose down --remove-orphans`; keeps volumes and `/var/lib/olympus/` unless `--delete-data`; without it, forgets `current` so the next apply redeploys |
+| `destroy [--delete-data]` | write | yes | `docker compose down --remove-orphans`; keeps volumes and `/var/lib/olympus/` unless `--delete-data`; without it, lists the kept project volumes and forgets `current` so the next apply redeploys |
 | `activate`, `confirm` | — | — | Internal; run on the server by the CLI |
 
 Help is available through `olym --help`, `olym help` and `olym <command> --help`, without loading the stack. Client options are command-specific; unrelated options fail rather than being silently ignored. `--` ends option parsing, including after a saved-plan argument. Invalid-option errors point to command help without echoing arbitrary input values. See [ADR 0062](ADR.md#0062-validate-cli-options-per-command).
@@ -514,7 +514,7 @@ All client server commands share stack connection settings and the known_hosts s
 | 0 | Success; with `--detailed-exitcode`, `plan` found no changes |
 | 1 | Error; nothing was changed, or the change was rolled back before it started |
 | 2 | `plan --detailed-exitcode` found changes |
-| 3 | `apply` or `rollback` failed after activation began; the server rolled back to the previous generation |
+| 3 | `apply` or `rollback` failed after activation began; the server rolled back to the previous generation. If a pull or build ran out of disk space, the error says so |
 | 4 | The server lock is held by another run |
 | 5 | `apply` or `rollback` failed after activation began, and returning to the previous generation also failed; the server may be down |
 
@@ -552,6 +552,7 @@ Plan: stack "stack.yaml" → root@203.0.113.10 (generation 2 → new)
 | Unsupported OS, no sudo | Stop before changes; print what is needed | 1 |
 | Server preflight fails: image has no server architecture, less than 1 GiB free disk, or a declared port is in use | Stop before changes; name the tool and image, the free space, or the port and process | 1 |
 | Server preflight warns: less than 5 GiB free disk or less RAM than a recipe's `min_ram` | Print the warning after the plan; `apply` continues only after confirmation | 1 if declined |
+| A recipe takes provider keys (`*_API_KEY`) and the stack gives none | Warn after the plan that the tool will start logged out ([ADR 0065](ADR.md#0065-treat-api-key-secrets-as-the-provider-login)) | 0; 1 if `apply` is declined |
 | Lock held | Print holder from `lock.json` | 4 |
 | Connection drops during upload | Nothing activated; partial uploads stay in `.incoming` and are cleaned next run | 1 |
 | Image pull fails | Activator rolls back; reports image and registry error | 3 |

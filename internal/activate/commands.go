@@ -152,6 +152,18 @@ func (a *Activator) toolStatus(ctx context.Context, t target, n int) ([]ToolStat
 	return result, nil
 }
 
+// ProjectVolumes lists the project's volumes by name, including those of tools
+// removed in older generations (A11). It is empty, not nil, when there are none.
+func ProjectVolumes(ctx context.Context) ([]string, error) {
+	b, err := exec.CommandContext(ctx, "docker", "volume", "ls", "--filter", "label=com.docker.compose.project="+Project, "--format", "{{.Name}}").Output()
+	if err != nil {
+		return nil, errors.New("destroy: cannot list project volumes")
+	}
+	names := strings.Fields(string(b))
+	sort.Strings(names)
+	return names, nil
+}
+
 // Destroy takes the same lock as activation and limits Docker deletion to the project.
 func (a *Activator) Destroy(ctx context.Context, data bool) error {
 	if err := a.ensureRoot(); err != nil {
@@ -232,12 +244,10 @@ func (a *Activator) destroyProject(ctx context.Context, data bool) error {
 	if data {
 		// Include volumes of tools removed in older generations, but never touch
 		// volumes outside the Olympus project.
-		cmd := exec.CommandContext(ctx, "docker", "volume", "ls", "--filter", "label=com.docker.compose.project="+Project, "--format", "{{.Name}}")
-		b, e := cmd.Output()
-		if e != nil {
-			return errors.New("destroy: cannot list project volumes")
+		names, err := ProjectVolumes(ctx)
+		if err != nil {
+			return err
 		}
-		names := strings.Fields(string(b))
 		if len(names) > 0 {
 			args := append([]string{"volume", "rm", "--"}, names...)
 			if exec.CommandContext(ctx, "docker", args...).Run() != nil {

@@ -63,7 +63,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | Built tool and init service share a local tag | Skip both during pull, build once before up; reuse the image on rollback |
 | Build fails before up | Restore the previous generation or take down the first failed deployment; suppress build output |
 | Catalog ref changes while a lock exists | Keep the locked commit until update; reject a changed source URL |
-| Disk full during image pull | Fail for that tool; report free space |
+| Disk full during image pull or build | Restore the previous generation (or take down a first apply), leave `current` unchanged, say that the server has no space left and how to free some; exit 3. The next `plan` reports the free space |
 
 ## During apply
 
@@ -87,7 +87,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | Someone edited a tool's config file in the server store | `plan` reports drift; `apply` refuses to overwrite the store entry because running containers may mount it. It asks the operator to restore or remove the entry before retrying ([ADR 0063](../ADR.md#0063-harden-generation-and-activation-from-the-pre-v1-review)) |
 | The detached activator dies before confirmation, or an unconfirmed journal is past its deadline | `status` and `status --json` report the interruption even with no current generation. They do not recover it; the next server write that takes the lock reverts it if still unfinished |
 | First `apply` on a server (no generations yet) | A failure leaves no current generation; containers that started are removed, even when restoring the previous secret files also fails (then the project is taken down and the run reports exit 5) |
-| Tool needs an interactive login (Claude Code, Codex) | Recipe takes a token secret; if none is given, `plan` warns that the tool will start logged out |
+| Tool needs an interactive login (Claude Code, Codex) | If the recipe takes provider keys (secrets delivered as `*_API_KEY`) and the stack gives none, `plan` and `apply` warn, without blocking, that the tool will start logged out until someone logs in interactively ([ADR 0065](../ADR.md#0065-treat-api-key-secrets-as-the-provider-login)) |
 | Telegram token valid but `allow` is empty | Fail; an open bot lets anyone run the agent |
 
 ## Generations
@@ -95,7 +95,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | Case | Intended behaviour |
 | --- | --- |
 | `rollback` with no previous generation | Fail; say there is nothing to roll back to |
-| `rollback` to a generation whose store entries `gc` deleted | Fail; name the missing entries; suggest re-applying from that generation's `stack.lock` in git |
+| `rollback` to a generation whose store entries `gc` deleted | Fail before changing anything; name every missing store entry and its tool; suggest re-applying the `stack.yaml` and `stack.lock` that produced that generation |
 | `gc` | Never deletes entries used by `current` or the previous kept generations; reports space freed |
 | Two runs render the same stack | Byte-identical generation and hashes (test for purity) |
 | Only a secret value changed in `.env` | Hash unchanged; `plan` reports a secret change for that tool and `apply` restarts only it; a failed revert recreates the previous generation's tools whose values it restored |
@@ -107,7 +107,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 | --- | --- |
 | No current generation, including after keep-data destroy, or unreadable manifest | Remove project-labelled containers and networks before deleting any requested data. A fresh host without Docker needs no Docker cleanup. |
 | Containers removed by hand already | Skip them; remove what is left |
-| Data volumes exist | Keep them unless `--delete-data` is passed; list what was kept |
+| Data volumes exist | Keep them unless `--delete-data` is passed; list the names of the kept project volumes, sorted. If Docker cannot list them, the destroy still succeeds and says so |
 
 ## Saved plans and competing runs
 

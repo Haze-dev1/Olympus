@@ -56,6 +56,7 @@ func server(args []string, out, stderr io.Writer) int {
 	expected := flags.String("expected-current", "", "expected current id")
 	keep := flags.Int("keep", activate.DefaultKeep, "generations to keep")
 	data := flags.Bool("delete-data", false, "delete data")
+	check := flags.Bool("check", false, "only report store entries a rollback would miss")
 	_ = flags.Bool("json", false, "JSON output")
 	if flags.Parse(args[1:]) != nil || *timeout <= 0 || *timeout > 24*time.Hour {
 		return 1
@@ -95,6 +96,13 @@ func server(args []string, out, stderr io.Writer) int {
 		if flags.NArg() != 0 {
 			return 1
 		}
+		if *check {
+			err = a.CheckRollback()
+			if missing, ok := errors.AsType[*activate.MissingStoreError](err); ok {
+				err = json.NewEncoder(out).Encode(missing)
+			}
+			break
+		}
 		err = a.Rollback(ctx)
 	case "gc":
 		if flags.NArg() != 0 {
@@ -110,6 +118,12 @@ func server(args []string, out, stderr io.Writer) int {
 			return 1
 		}
 		err = a.Destroy(context.Background(), *data)
+		if err == nil && !*data {
+			// The containers are gone, so a failed listing is not a failed
+			// destroy: it encodes null and the CLI says the names are unknown.
+			volumes, _ := activate.ProjectVolumes(ctx)
+			err = json.NewEncoder(out).Encode(volumes)
+		}
 	case "read-config":
 		var body []byte
 		limit, parseErr := strconv.Atoi(flags.Arg(2))
@@ -134,6 +148,11 @@ func server(args []string, out, stderr io.Writer) int {
 	default:
 		return 1
 	}
+	return serverExit(err, stderr)
+}
+
+// serverExit maps a server command's error to the exit code the CLI reads.
+func serverExit(err error, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
@@ -152,6 +171,10 @@ func server(args []string, out, stderr io.Writer) int {
 		return 5
 	}
 	if _, ok := errors.AsType[*activate.RolledBackError](err); ok {
+		if errors.Is(err, activate.ErrDiskFull) {
+			fmt.Fprintln(stderr, "activation failed; server rolled back:", activate.ErrDiskFull)
+			return 7
+		}
 		fmt.Fprintln(stderr, "activation failed; server rolled back")
 		return 3
 	}

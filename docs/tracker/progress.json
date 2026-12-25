@@ -82,7 +82,7 @@
       "status": "done",
       "file": "features/activator.md",
       "updated": "2026-12-25",
-      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery prunes unconfirmed generation links, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Targeted activator and CLI tests and full offline validation pass; QEMU lab tests are delegated to the parent coordinator. Issue #88 builds missing images in one Compose call, makes health checks fail fast and probes status concurrently; lab run pending."
+      "summary": "Issue #83 closes activation publish and revert cleanup crash windows: recovery prunes unconfirmed generation links, keeps failed teardown journals retryable, and exposes recovery_required so apply cannot skip recovery on a no-op (ADR 0064). Targeted activator and CLI tests and full offline validation pass; QEMU lab tests are delegated to the parent coordinator. Issue #88 builds missing images in one Compose call, makes health checks fail fast and probes status concurrently; lab run pending. Edge-case gaps closed on 2026-12-25: login warning in plan (ADR 0065), missing store entries named by rollback, kept volumes listed by destroy, disk-full reason reported; unit-tested, lab not run."
     },
     "recipe-format": {
       "status": "done",
