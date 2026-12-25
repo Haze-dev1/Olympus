@@ -462,3 +462,50 @@ func TestArchiveEntryBudget(t *testing.T) {
 		t.Fatalf("got %v, want archive entry limit", err)
 	}
 }
+
+func TestCatalogBounds(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"stalled", "timed out"}, {"canceled", "context canceled"}, {"oversized", "64 MiB"}, {"chunked", "64 MiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := tarball(t, []entry{{name: "repo/file", body: "test"}})
+			url := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if tc.name == "chunked" {
+					_, _ = w.Write(archive)
+					gz, err := gzip.NewWriterLevel(w, gzip.NoCompression)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					defer gz.Close()
+					block := make([]byte, 1<<20)
+					for range maxTarball / len(block) {
+						if _, err := gz.Write(block); err != nil {
+							return
+						}
+					}
+					return
+				}
+				if tc.name == "oversized" {
+					w.Header().Set("Content-Length", "67108865")
+					w.WriteHeader(200)
+					return
+				}
+				<-r.Context().Done()
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.name == "canceled" {
+				cancel()
+			}
+			f := Fetcher{BaseURL: url}
+			if tc.name == "stalled" {
+				f.Client = &http.Client{Timeout: 200 * time.Millisecond}
+			}
+			err := f.download(ctx, Source{Owner: "org", Repo: "repo"}, testRev, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
+}

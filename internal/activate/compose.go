@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Haze-dev1/Olympus/internal/encode"
@@ -21,14 +20,14 @@ import (
 // is ever passed on a command line (A1).
 type Compose struct {
 	Bin string    // docker by default
-	Log io.Writer // optional sink for command output
+	Log io.Writer // optional sink for lifecycle stdout
 }
 
 var _ Runner = Compose{}
 
 // Pull pulls the generation's images.
 func (c Compose) Pull(ctx context.Context, composeFile string) error {
-	return c.run(ctx, c.args(composeFile, "pull", "--ignore-buildable"))
+	return c.run(ctx, composeFile, "pull", "--ignore-buildable")
 }
 
 // Build prepares missing content-addressed images. Keeping an existing image
@@ -64,44 +63,58 @@ func (c Compose) Build(ctx context.Context, file string) error {
 	if len(missing) == 0 {
 		return nil // without names, Compose would build every service
 	}
-	return c.run(ctx, c.args(file, append([]string{"build", "--build-arg", "SOURCE_DATE_EPOCH=0"}, missing...)...))
+	return c.run(ctx, file, append([]string{"build", "--build-arg", "SOURCE_DATE_EPOCH=0"}, missing...)...)
 }
 
 // Up starts the generation's services, removing containers no longer declared.
 func (c Compose) Up(ctx context.Context, composeFile string) error {
-	return c.run(ctx, c.args(composeFile, "up", "-d", "--no-build", "--pull", "never", "--remove-orphans"))
+	return c.run(ctx, composeFile, "up", "-d", "--no-build", "--pull", "never", "--remove-orphans")
 }
 
 // Recreate restarts the selected tools and lets Compose run their init
 // dependencies first. Images are already pulled and built (A7).
 func (c Compose) Recreate(ctx context.Context, file string, tools []string) error {
-	return c.run(ctx, c.args(file, append([]string{"up", "-d", "--no-build", "--pull", "never", "--force-recreate"}, tools...)...))
+	return c.run(ctx, file, append([]string{"up", "-d", "--no-build", "--pull", "never", "--force-recreate"}, tools...)...)
 }
 
 // Down removes the project's containers, including orphans, and keeps volumes.
 func (c Compose) Down(ctx context.Context, composeFile string) error {
-	return c.run(ctx, c.args(composeFile, "down", "--remove-orphans"))
+	return c.run(ctx, composeFile, "down", "--remove-orphans")
 }
 
-// DownProject removes every container labelled for the project, for when no
-// compose file can be read (A11: nothing outside the project is touched).
+// DownProject removes labelled containers and networks when no Compose file is readable (A11).
 func (c Compose) DownProject(ctx context.Context) error {
-	//nolint:gosec // G204: fixed arguments and the constant project name (A2)
-	out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+Project).Output()
-	if err != nil {
-		return err
+	for _, kind := range []string{"container", "network"} {
+		list := []string{kind, "ls", "--quiet", "--filter", "label=com.docker.compose.project=" + Project, "--no-trunc"}
+		if kind == "container" {
+			list = append(list, "--all")
+		}
+		//nolint:gosec // Fixed resource types and project label (A11).
+		out, err := exec.CommandContext(ctx, c.bin(), list...).Output()
+		if err != nil {
+			return fmt.Errorf("destroy: list project %ss: %w", kind, err)
+		}
+		ids := strings.Fields(string(out))
+		if len(ids) == 0 {
+			continue
+		}
+		args := []string{kind, "rm"}
+		if kind == "container" {
+			args = append(args, "-f")
+		}
+		args = append(args, "--")
+		//nolint:gosec // Only IDs from the project-filtered list, after --.
+		if err := exec.CommandContext(ctx, c.bin(), append(args, ids...)...).Run(); err != nil {
+			return fmt.Errorf("destroy: remove project %ss: %w", kind, err)
+		}
 	}
-	ids := strings.Fields(string(out))
-	if len(ids) == 0 {
-		return nil
-	}
-	//nolint:gosec // G204: container ids printed by docker for the project filter (A2)
-	return exec.CommandContext(ctx, "docker", append([]string{"rm", "-f", "--"}, ids...)...).Run()
+	return nil
 }
 
-// Exec runs a command inside one tool's container (A8).
+// Exec runs a command inside one tool's container without capturing output (A1, A8).
 func (c Compose) Exec(ctx context.Context, composeFile, tool string, args []string) error {
-	return c.run(ctx, c.args(composeFile, append([]string{"exec", "-T", tool}, args...)...))
+	argv := c.args(composeFile, append([]string{"exec", "-T", tool}, args...)...)
+	return exec.CommandContext(ctx, argv[0], argv[1:]...).Run() //nolint:gosec // Scoped Compose argv, no shell.
 }
 
 // PostInstall runs recipe arguments in the tool container and discards output,
@@ -122,83 +135,43 @@ func (c Compose) bin() string {
 	return c.Bin
 }
 
-// run executes one command and keeps the last of its output to explain a
-// failure. Secrets never reach here: arguments are verbs, service names and
-// paths, and no value is passed on stdin.
-func (c Compose) run(ctx context.Context, args []string) error {
+// run retains only known diagnostic phrases. Docker can echo credentials,
+// build scripts and arbitrary registry responses even on the final line.
+func (c Compose) run(ctx context.Context, file string, rest ...string) error {
+	args := c.args(file, rest...)
 	var tail tailBuffer
-	out := c.Log
-	if out == nil {
-		out = io.Discard
-	}
-	//nolint:gosec // G204: arguments are discrete argv elements constructed by c.args(), no shell interpolation (A2)
+	//nolint:gosec // Lifecycle argv is constructed by c.args without a shell.
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-	// One writer for both streams: os/exec copies them in separate goroutines.
-	sink := &syncWriter{w: io.MultiWriter(out, &tail)}
-	cmd.Stdout = sink
-	cmd.Stderr = sink
+	cmd.Stdout = c.Log
+	cmd.Stderr = &tail
 	if err := cmd.Run(); err != nil {
-		if line := tail.lastLine(); line != "" {
-			return fmt.Errorf("activate: docker %s: %w: %s", args[1], err, line)
+		verb := rest[0]
+		tailText := strings.ToLower(string(tail.buf))
+		for _, reason := range []string{
+			"no space left on device", "disk quota exceeded", "too many requests", "toomanyrequests",
+			"rate limit", "429 too many requests", "pull access denied", "unauthorized", "manifest unknown", "no matching manifest",
+			"address already in use", "port is already allocated", "connection refused", "i/o timeout",
+			"context deadline exceeded", "permission denied", "cannot connect to the docker daemon",
+			"failed to resolve source metadata", "failed to solve", "failed to build", "unhealthy",
+		} {
+			if strings.Contains(tailText, reason) {
+				return fmt.Errorf("compose %s failed: %s: %w", verb, reason, err)
+			}
 		}
-		return fmt.Errorf("activate: docker %s: %w", args[1], err)
+		return fmt.Errorf("compose %s failed: %w", verb, err)
 	}
 	return nil
 }
 
-// tailBuffer keeps the last 4 KiB written, so a failed command can report its
-// last line without the caller holding a shell.
-type tailBuffer struct {
-	mu  sync.Mutex
-	buf []byte
-}
+// tailBuffer keeps the last 4 KiB of stderr until cmd.Run returns.
+type tailBuffer struct{ buf []byte }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
 	if len(t.buf) > 4096 {
 		t.buf = t.buf[len(t.buf)-4096:]
 	}
 	return len(p), nil
-}
-
-// lastLine is the last non-empty line, trimmed and shortened for one log line.
-func (t *tailBuffer) lastLine() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	lines := splitLines(string(t.buf))
-	if len(lines) == 0 {
-		return ""
-	}
-	line := lines[len(lines)-1]
-	if len(line) > 200 {
-		line = line[:200]
-	}
-	return line
-}
-
-// syncWriter serialises the two copying goroutines os/exec starts.
-type syncWriter struct {
-	mu sync.Mutex
-	w  io.Writer
-}
-
-func (s *syncWriter) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.w.Write(p)
-}
-
-// splitLines returns the non-empty trimmed lines of s.
-func splitLines(s string) []string {
-	var lines []string
-	for line := range strings.SplitSeq(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return lines
 }
 
 // Checker is the production HealthChecker: an HTTP GET from the host, so an

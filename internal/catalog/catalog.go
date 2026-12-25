@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -199,6 +200,9 @@ func (f Fetcher) request(ctx context.Context, endpoint, accept string) (*http.Re
 	if f.Client != nil {
 		client = *f.Client
 	}
+	if client.Timeout <= 0 {
+		client.Timeout = 2 * time.Minute
+	}
 	previous := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Authorization")
@@ -220,6 +224,12 @@ func (f Fetcher) request(ctx context.Context, endpoint, accept string) (*http.Re
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("catalog: GitHub request timed out: %w", context.DeadlineExceeded)
+		}
 		return nil, errors.New("catalog: GitHub request failed")
 	}
 	return resp, nil
@@ -278,12 +288,21 @@ func (f Fetcher) download(ctx context.Context, src Source, rev, dst string) erro
 		return fmt.Errorf("catalog: tarball download returned HTTP %d", resp.StatusCode)
 	}
 
-	gz, err := gzip.NewReader(io.LimitReader(resp.Body, maxTarball))
+	tooLarge := errors.New("catalog: compressed tarball exceeds 64 MiB")
+	if resp.ContentLength > maxTarball {
+		return tooLarge
+	}
+	body := &io.LimitedReader{R: resp.Body, N: maxTarball + 1}
+	gz, err := gzip.NewReader(body)
 	if err != nil {
 		return fmt.Errorf("catalog: read tarball: %w", err)
 	}
 	defer gz.Close()
-	if err := extract(gz, dst, src.Path); err != nil {
+	err = extract(gz, dst, src.Path)
+	if body.N == 0 {
+		return tooLarge
+	}
+	if err != nil {
 		return fmt.Errorf("catalog: extract %s: %w", src, err)
 	}
 	return nil

@@ -436,3 +436,79 @@ func serveSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 		return
 	}
 }
+
+func TestKeepAlive(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reply    bool
+		requests int
+	}{
+		{"negative reply", true, 2}, {"stalled", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := newSigner(t)
+			cfg := &ssh.ServerConfig{NoClientAuth: true}
+			cfg.AddHostKey(host)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			received := make(chan string, 2)
+			go func() {
+				nc, e := ln.Accept()
+				if e != nil {
+					return
+				}
+				defer nc.Close()
+				sc, _, requests, e := ssh.NewServerConn(nc, cfg)
+				if e != nil {
+					return
+				}
+				defer sc.Close()
+				for req := range requests {
+					select {
+					case received <- req.Type:
+					default:
+					}
+					if tc.reply {
+						_ = req.Reply(false, nil)
+					}
+				}
+			}()
+			var raw net.Conn
+			conn, err := handshake(ln.Addr().String(), time.Second, &raw, &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.FixedHostKey(host.PublicKey())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			c := Client{conn: conn, stopKeepAlive: cancel}
+			defer c.Close()
+			done := make(chan struct{})
+			go func() { defer close(done); keepAlive(ctx, conn, raw, 100*time.Millisecond) }()
+			for range tc.requests {
+				select {
+				case name := <-received:
+					if name != "keepalive@openssh.com" {
+						t.Fatal(name)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("no keepalive")
+				}
+			}
+			if tc.reply {
+				_ = c.Close()
+			}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("keepalive did not exit")
+			}
+			if !tc.reply {
+				if _, err := conn.NewSession(); err == nil {
+					t.Fatal("stalled transport remained open")
+				}
+			}
+		})
+	}
+}

@@ -247,6 +247,9 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		}
 		return 0
 	}
+	if err = c.EnsureDirs(ctx); err != nil {
+		return fail(err)
+	}
 	if err = c.UploadActivator(ctx, activator); err != nil {
 		return fail(err)
 	}

@@ -47,8 +47,9 @@ type Config struct {
 
 // Client is an authenticated SSH connection to one server.
 type Client struct {
-	conn  *ssh.Client
-	agent net.Conn // set when the SSH agent was used; closed with the client
+	conn          *ssh.Client
+	stopKeepAlive context.CancelFunc
+	agent         net.Conn // set when the SSH agent was used; closed with the client
 }
 
 // Dial connects to the server in cfg. It authenticates with cfg.KeyFile or, if
@@ -101,7 +102,28 @@ func Dial(cfg Config) (*Client, error) {
 		closeIf(agentConn)
 		return nil, fmt.Errorf("remote: connect to %s@%s: %w", cfg.User, addr, err)
 	}
-	return &Client{conn: conn, agent: agentConn}, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	go keepAlive(ctx, conn, raw, 30*time.Second)
+	return &Client{conn: conn, agent: agentConn, stopKeepAlive: cancel}, nil
+}
+
+// keepAlive treats a negative reply as proof of life. A missing reply must
+// interrupt both the request and any sessions blocked on this transport.
+func keepAlive(ctx context.Context, conn *ssh.Client, raw net.Conn, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			timeout := time.AfterFunc(interval, func() { _ = raw.Close() })
+			_, _, err := conn.SendRequest("keepalive@openssh.com", true, nil)
+			if !timeout.Stop() || err != nil {
+				return
+			}
+		}
+	}
 }
 
 const defaultTimeout = 30 * time.Second
@@ -130,6 +152,7 @@ func handshake(addr string, timeout time.Duration, raw *net.Conn, config *ssh.Cl
 
 // Close ends the connection.
 func (c *Client) Close() error {
+	c.stopKeepAlive()
 	err := c.conn.Close()
 	if c.agent != nil {
 		if aerr := c.agent.Close(); aerr != nil && err == nil {

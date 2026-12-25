@@ -66,6 +66,8 @@ func TestPrepareServer(t *testing.T) {
 					return okOutput(tc.os)
 				case "id":
 					return okOutput(tc.uid)
+				case "dpkg":
+					return okOutput("amd64\n")
 				case "docker":
 					if !tc.docker {
 						return nil, nil, errors.New("missing")
@@ -535,5 +537,59 @@ func TestRemoteExitStatusWithoutDiagnostics(t *testing.T) {
 		if ExitCode(err) != code || strings.Contains(err.Error(), "sensitive") {
 			t.Fatalf("%d: %v", code, err)
 		}
+	}
+}
+
+func TestSudoCommandError(t *testing.T) {
+	for _, args := range [][]string{{"tar"}, {"install"}, {"apt-get"}, {"env", "DEBIAN_FRONTEND=noninteractive", "apt-get"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			c := Client{sudo: true, Conn: &fakeConn{run: func(a []string, _ io.Reader) ([]byte, []byte, error) {
+				if a[0] != "sudo" {
+					t.Fatal(a)
+				}
+				return nil, nil, errors.New("private output")
+			}}}
+			_, err := c.run(t.Context(), args, nil)
+			got, ok := errors.AsType[*CommandError](err)
+			if !ok || got.Operation != args[len(args)-1] || strings.Contains(err.Error(), "private") {
+				t.Fatalf("got %v, want failed %q", err, args[len(args)-1])
+			}
+		})
+	}
+}
+
+func TestPrepareStoppedDocker(t *testing.T) {
+	for _, state := range []string{"started", "still stopped", "enable failed"} {
+		t.Run(state, func(t *testing.T) {
+			enabled, dirs := false, false
+			f := &fakeConn{run: func(a []string, _ io.Reader) ([]byte, []byte, error) {
+				switch strings.Join(a, " ") {
+				case "cat /etc/os-release":
+					return okOutput("ID=debian\nVERSION_ID=12")
+				case "id -u":
+					return okOutput("0")
+				case "docker info":
+					if !enabled || state == "still stopped" {
+						return nil, nil, errors.New("stopped")
+					}
+				case "docker compose version":
+				case "systemctl enable --now docker":
+					enabled = true
+					if state == "enable failed" {
+						return nil, nil, errors.New("failed")
+					}
+				default:
+					if a[0] != "install" || a[1] != "-d" || a[len(a)-1] != root+"/bin" {
+						t.Fatalf("unexpected command %q", a)
+					}
+					dirs = true
+				}
+				return okOutput("")
+			}}
+			err := (&Client{Conn: f}).PrepareServer(t.Context())
+			if !enabled || (err == nil) != (state == "started") || dirs != (state == "started") {
+				t.Fatalf("enabled=%v dirs=%v err=%v", enabled, dirs, err)
+			}
+		})
 	}
 }

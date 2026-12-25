@@ -105,6 +105,7 @@ Cases the core must handle in v1, and the intended behaviour. Each becomes a tes
 
 | Case | Intended behaviour |
 | --- | --- |
+| No current generation, including after keep-data destroy, or unreadable manifest | Remove project-labelled containers and networks before deleting any requested data. A fresh host without Docker needs no Docker cleanup. |
 | Containers removed by hand already | Skip them; remove what is left |
 | Data volumes exist | Keep them unless `--delete-data` is passed; list what was kept |
 
