@@ -54,13 +54,17 @@ func server(args []string, out, stderr io.Writer) int {
 	payload := flags.String("payload", "", "secrets payload basename")
 	timeout := flags.Duration("confirm-timeout", activate.DefaultConfirmTimeout, "confirmation timeout")
 	expected := flags.String("expected-current", "", "expected current id")
+	baseline := flags.String("expected-baseline", "", "approved secret fingerprint digest")
 	currentGen := flags.Int("expected-current-gen", 0, "approved current generation")
 	targetGen := flags.Int("expected-target-gen", 0, "approved rollback target")
 	keep := flags.Int("keep", activate.DefaultKeep, "generations to keep")
 	data := flags.Bool("delete-data", false, "delete data")
-	check := flags.Bool("check", false, "only report store entries a rollback would miss")
+	check := flags.Bool("check", false, "only diagnose rollback refusals")
 	_ = flags.Bool("json", false, "JSON output")
 	if flags.Parse(args[1:]) != nil || *timeout <= 0 || *timeout > 24*time.Hour {
+		return 1
+	}
+	if *baseline != "" && !generationID.MatchString(*baseline) {
 		return 1
 	}
 	if *payload != "" && !regexp.MustCompile(`^secrets-[0-9a-f]{32}\.incoming$`).MatchString(*payload) {
@@ -89,6 +93,7 @@ func server(args []string, out, stderr io.Writer) int {
 		if flags.NArg() != 1 {
 			return 1
 		}
+		a.ExpectedBaseline = *baseline
 		err = a.Activate(ctx, flags.Arg(0))
 	case "confirm":
 		if flags.NArg() != 2 {
@@ -103,6 +108,8 @@ func server(args []string, out, stderr io.Writer) int {
 			err = a.CheckRollback()
 			if missing, ok := errors.AsType[*activate.MissingStoreError](err); ok {
 				err = json.NewEncoder(out).Encode(missing)
+			} else if errors.Is(err, activate.ErrUnsafeOpenCode) {
+				err = json.NewEncoder(out).Encode("unsafe_opencode")
 			}
 			break
 		}
@@ -165,6 +172,10 @@ func serverExit(err error, stderr io.Writer) int {
 	}
 	// Errors from payload decoding may include input bytes. Keep the CLI output
 	// generic; the activator log contains only validated operational events.
+	if errors.Is(err, activate.ErrBaselineChanged) {
+		fmt.Fprintln(stderr, activate.ErrBaselineChanged)
+		return 9
+	}
 	if errors.Is(err, activate.ErrRollbackChanged) {
 		fmt.Fprintln(stderr, activate.ErrRollbackChanged)
 		return 8

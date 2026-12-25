@@ -642,6 +642,7 @@ func TestCheckRollback(t *testing.T) {
 		want         error
 	}{
 		{name: "missing entries", output: string(encoded), want: missing},
+		{name: "unsafe OpenCode", output: "\"unsafe_opencode\"\n", want: activate.ErrUnsafeOpenCode},
 		{name: "nothing missing"},
 		{name: "unusable output", output: "not json"},
 		{name: "command fails", output: string(encoded), fail: true},
@@ -658,5 +659,28 @@ func TestCheckRollback(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestActivateStaleBaseline(t *testing.T) {
+	id := testGeneration(t).Manifest.ID
+	baseline := generation.Hash([]byte("{}"))
+	conn := &fakeConn{run: func(args []string, _ io.Reader) ([]byte, []byte, error) {
+		switch args[0] {
+		case "sha256sum":
+			return okOutput("digest  binary")
+		case "systemd-run":
+			if !slices.Equal(args[len(args)-3:], []string{"-expected-baseline", baseline, id}) {
+				t.Fatal("activation did not pass the expected baseline digest")
+			}
+		case "systemctl":
+			return okOutput("ActiveState=failed\nExecMainStatus=9\nExecMainCode=1")
+		}
+		return okOutput("test")
+	}}
+	c := Client{Conn: conn, Version: "test", binary: root + "/bin/olym-test", checksum: "digest",
+		Reconnect: func() (Connection, error) { return conn, nil }, ExpectedBaseline: baseline}
+	if code, err := c.Activate(t.Context(), id); code != 1 || !errors.Is(err, activate.ErrBaselineChanged) {
+		t.Fatalf("got %d, %v, want 1 and stale plan error", code, err)
 	}
 }

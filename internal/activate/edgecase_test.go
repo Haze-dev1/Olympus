@@ -233,3 +233,23 @@ func TestDiskFullKeepsCurrent(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenCodeSchema(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		ok         bool
+	}{
+		{"guarded", `{"$schema":"https://opencode.ai/config.json"}`, true},
+		{"missing", `{"env":"{env:LAB_CREDENTIAL}"}`, false},
+		{"blank", `{"$schema":" "}`, false},
+		{"wrong type", `{"$schema":true}`, false},
+		{"wrong case", `{"$Schema":"x"}`, false},
+		{"invalid JSON", `{"$schema":`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasOpenCodeSchema([]byte(tc.body)); got != tc.ok {
+				t.Errorf("schema accepted = %t, want %t", got, tc.ok)
+			}
+		})
+	}
+}

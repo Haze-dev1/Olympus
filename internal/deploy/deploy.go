@@ -53,6 +53,7 @@ type Client struct {
 	checksum         string
 	payload          string
 	ExpectedCurrent  *string
+	ExpectedBaseline string
 	ExpectedRollback activate.RollbackPair
 	ConfirmTimeout   string
 	ReleaseChecksums map[string]string
@@ -574,6 +575,12 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 		if c.ExpectedCurrent != nil {
 			args = append(args, "-expected-current", *c.ExpectedCurrent)
 		}
+		if c.ExpectedBaseline != "" {
+			if !idRE.MatchString(c.ExpectedBaseline) {
+				return 1, errors.New("deploy: invalid secret baseline digest")
+			}
+			args = append(args, "-expected-baseline", c.ExpectedBaseline)
+		}
 		args = append(args, id)
 	}
 	if command == "rollback" && c.ExpectedRollback != (activate.RollbackPair{}) {
@@ -650,6 +657,8 @@ func (c *Client) transition(ctx context.Context, command, id string) (int, error
 				}
 			case "3":
 				return 3, errors.New("deploy: activation failed; server rolled back")
+			case "9":
+				return 1, activate.ErrBaselineChanged
 			case "8":
 				return 1, activate.ErrRollbackChanged
 			case "7": // the activator's code for 3 caused by a full disk

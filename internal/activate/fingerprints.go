@@ -9,6 +9,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/Haze-dev1/Olympus/internal/generation"
 )
 
 // Fingerprints bind both declared secret values and their environment delivery
@@ -51,11 +53,46 @@ func (a *Activator) serverKey() ([]byte, error) {
 func readFingerprints(p string) (map[string]string, error) {
 	b, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
+		return nil, nil
 	}
 	var m map[string]string
-	if err != nil || json.Unmarshal(b, &m) != nil {
+	if err != nil || json.Unmarshal(b, &m) != nil || m == nil {
 		return nil, errors.New("activate: cannot read secret fingerprints")
 	}
 	return m, nil
+}
+
+// BaselineDigest hashes the sorted JSON map of server-side HMAC fingerprints.
+func BaselineDigest(baseline map[string]map[string]string) (string, error) {
+	if baseline == nil {
+		baseline = map[string]map[string]string{}
+	}
+	data, err := json.Marshal(baseline)
+	if err != nil {
+		return "", err
+	}
+	return generation.Hash(data), nil
+}
+
+// checkBaseline mirrors deploy.Client.SecretState for the desired tools.
+// A missing file is absent from the baseline, while a stored {} is present.
+func (a *Activator) checkBaseline(t target) error {
+	baseline := make(map[string]map[string]string, len(t.manifest.Tools))
+	for name := range t.manifest.Tools {
+		fp, err := readFingerprints(filepath.Join(a.secretsDir(name), "fingerprints.json"))
+		if err != nil {
+			return err
+		}
+		if fp != nil {
+			baseline[name] = fp
+		}
+	}
+	digest, err := BaselineDigest(baseline)
+	if err != nil {
+		return err
+	}
+	if digest != a.ExpectedBaseline {
+		return ErrBaselineChanged
+	}
+	return nil
 }

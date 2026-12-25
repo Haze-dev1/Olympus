@@ -17,7 +17,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -157,6 +156,8 @@ type State struct {
 	// Base is the generation number that was current when the change began.
 	// A different current number means the change was committed.
 	Base int `json:"base,omitempty"`
+	// PendingGeneration is the single link reserved by an unfinished publish.
+	PendingGeneration int `json:"pending_generation,omitempty"`
 	// Generation is the published generation number once StatusConfirmed is written.
 	Generation int `json:"generation,omitempty"`
 	// Journal marks a state written by an activator that records Base. An
@@ -179,8 +180,15 @@ type pending struct {
 	Nonce   string `json:"nonce"`
 }
 
+// ErrBaselineChanged reports a secret rotation since the saved plan was approved.
+var ErrBaselineChanged = errors.New("activate: saved plan is stale because server secret fingerprints changed. Run olym plan again")
+
 // ErrRollbackChanged means the generations shown at the prompt are stale.
 var ErrRollbackChanged = errors.New("rollback generations changed while awaiting approval. Run olym rollback again to review them")
+
+// ErrUnsafeOpenCode refuses manual rollback without a verified rewrite guard.
+var ErrUnsafeOpenCode = errors.New("activate: cannot verify the OpenCode $schema guard in the previous generation. " +
+	"Older configs can write secrets to disk. Fix the config and run olym apply instead. Rotate any previously exposed tokens")
 
 // ErrNoPrevious reports that there is nothing to roll back to (exit code 1).
 var ErrNoPrevious = errors.New("activate: no previous generation")
@@ -249,6 +257,7 @@ type Activator struct {
 	Request          string
 	Payload          string  // optional unique basename under root; never a secret value
 	ExpectedCurrent  *string // optional compare under activation lock
+	ExpectedBaseline string  // optional saved-plan fingerprint digest
 	ExpectedRollback RollbackPair
 	Root             string
 	Runner           Runner
@@ -324,7 +333,7 @@ func (a *Activator) recoverInterrupted(ctx context.Context) error {
 			if err := a.removeCurrent(); err != nil {
 				return err
 			}
-			if err := a.removeGenerationsAfter(state.Base); err != nil {
+			if err := a.removePendingGeneration(state); err != nil {
 				return err
 			}
 			a.finish(state.ID, StatusRollbackFailed)
@@ -333,7 +342,7 @@ func (a *Activator) recoverInterrupted(ctx context.Context) error {
 		// The candidate is damaged; the base generation is what comes back.
 		failed = cur
 	}
-	if err := a.removeGenerationsAfter(state.Base); err != nil {
+	if err := a.removePendingGeneration(state); err != nil {
 		return err
 	}
 	err = a.revertOrDown(ctx, failed, errors.New("interrupted"), bk)
@@ -429,6 +438,11 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if a.ExpectedBaseline != "" {
+		if err := a.checkBaseline(t); err != nil {
+			return err
+		}
+	}
 	a.logf("activating generation %s", t.id)
 	// Drop copies left by a finished run so recovery cannot mistake them.
 	if stale, err := a.pendingBackup(); err != nil {
@@ -483,7 +497,7 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err := a.clearConfirm(); err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
-	n, err := a.publish(t.id)
+	n, err := a.publish(state)
 	if err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
@@ -575,6 +589,9 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("%w: %s is the first generation", ErrNoPrevious, cur.id)
 	}
+	if err := a.checkRollbackFiles(prev); err != nil {
+		return err
+	}
 	if err := a.compatibleSecrets(cur, prev); err != nil {
 		return err
 	}
@@ -612,9 +629,8 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	return nil
 }
 
-// CheckRollback returns a MissingStoreError when the previous generation can
-// no longer start. It takes no lock and changes nothing, so the CLI can explain
-// a rollback that the detached activator refused.
+// CheckRollback diagnoses a detached rollback refusal without locking or
+// modifying the store. Rollback repeats the same checks under the lock.
 func (a *Activator) CheckRollback() error {
 	_, n, ok, err := a.current()
 	if err != nil || !ok {
@@ -624,7 +640,34 @@ func (a *Activator) CheckRollback() error {
 	if err != nil || !ok {
 		return err
 	}
-	return a.checkFiles(prev)
+	return a.checkRollbackFiles(prev)
+}
+
+// checkRollbackFiles also covers immutable generations built before the
+// evaluator required $schema. OpenCode may persist expanded credentials on use.
+func (a *Activator) checkRollbackFiles(prev target) error {
+	if err := a.checkFiles(prev); err != nil {
+		return err
+	}
+	for _, tool := range prev.manifest.Tools {
+		for path, digest := range tool.Files {
+			if !strings.HasSuffix(path, "/opencode/opencode.json") {
+				continue
+			}
+			body, err := a.ReadConfig(tool.Hash, strings.TrimPrefix(path, "/"), MaxConfigBytes, digest)
+			if err != nil || !hasOpenCodeSchema(body) {
+				return ErrUnsafeOpenCode
+			}
+		}
+	}
+	return nil
+}
+
+func hasOpenCodeSchema(body []byte) bool {
+	var doc map[string]json.RawMessage
+	var value string
+	return json.Unmarshal(body, &doc) == nil &&
+		json.Unmarshal(doc["$schema"], &value) == nil && strings.TrimSpace(value) != ""
 }
 
 // PayloadPath is where the CLI writes the secrets payload (TRD 8.4). The
@@ -791,9 +834,6 @@ func (a *Activator) revertOrDown(ctx context.Context, failed target, cause error
 // can change the set or mapping. Older manifests that lack SecretEnvs fall back
 // to checking secret names only.
 func (a *Activator) compatibleSecrets(cur, prev target) error {
-	if err := a.checkFiles(prev); err != nil {
-		return err
-	}
 	for _, tool := range schema.Keys(prev.manifest.Tools) {
 		var installed []string
 		entries, err := os.ReadDir(a.secretsDir(tool))
@@ -1151,7 +1191,7 @@ func (a *Activator) generations() ([]int, error) {
 }
 
 // publish creates generations/<n> for the generation and points current at it.
-func (a *Activator) publish(id string) (int, error) {
+func (a *Activator) publish(state State) (int, error) {
 	numbers, err := a.generations()
 	if err != nil {
 		return 0, err
@@ -1160,14 +1200,16 @@ func (a *Activator) publish(id string) (int, error) {
 	if len(numbers) > 0 {
 		n = numbers[0] + 1
 	}
-	if err := os.Symlink(filepath.Join("..", "store", "gen-"+id), filepath.Join(a.generationsDir(), strconv.Itoa(n))); err != nil {
+	// Base can be below retained history after rollback, or zero after destroy.
+	state.PendingGeneration = n
+	if err := a.writeState(state); err != nil {
+		return 0, err
+	}
+	if err := os.Symlink(filepath.Join("..", "store", "gen-"+state.ID), filepath.Join(a.generationsDir(), strconv.Itoa(n))); err != nil {
 		return 0, fmt.Errorf("activate: link generations/%d: %w", n, err)
 	}
 	if err := a.pointCurrent(n); err != nil {
-		if removeErr := os.Remove(filepath.Join(a.generationsDir(), strconv.Itoa(n))); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return 0, errors.Join(err, fmt.Errorf("activate: remove unconfirmed generation %d: %w", n, removeErr))
-		}
-		return 0, err
+		return 0, errors.Join(err, a.removePendingGeneration(state))
 	}
 	return n, nil
 }
@@ -1179,18 +1221,25 @@ func (a *Activator) removeCurrent() error {
 	return nil
 }
 
-func (a *Activator) removeGenerationsAfter(base int) error {
-	numbers, err := a.generations()
-	if err != nil {
-		return err
+// removePendingGeneration leaves legacy journals and unrelated links alone.
+func (a *Activator) removePendingGeneration(state State) error {
+	n := state.PendingGeneration
+	if !state.Journal || n <= 0 || n <= state.Base {
+		return nil
 	}
-	for _, n := range numbers {
-		if n <= base {
-			continue
-		}
-		if err := os.Remove(filepath.Join(a.generationsDir(), strconv.Itoa(n))); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("activate: remove unconfirmed generation %d: %w", n, err)
-		}
+	link := filepath.Join(a.generationsDir(), strconv.Itoa(n))
+	dst, err := os.Readlink(link)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("activate: read generations/%d: %w", n, err)
+	}
+	if dst != filepath.Join("..", "store", "gen-"+state.ID) {
+		return fmt.Errorf("activate: unexpected target for pending generation %d", n)
+	}
+	if err := os.Remove(link); err != nil {
+		return fmt.Errorf("activate: remove unconfirmed generation %d: %w", n, err)
 	}
 	return nil
 }
@@ -1256,7 +1305,7 @@ func (a *Activator) installSecrets(t target) (_ *secretsBackup, result error) {
 	if err != nil {
 		return nil, err
 	}
-	changed := []string{}
+	var changed []string
 	for _, tool := range schema.Keys(p.Tools) {
 		declaredTool, ok := t.manifest.Tools[tool]
 		if !ok {
@@ -1298,7 +1347,7 @@ func (a *Activator) installSecrets(t target) (_ *secretsBackup, result error) {
 		if err != nil {
 			return nil, err
 		}
-		if !reflect.DeepEqual(old, fp) {
+		if !maps.Equal(old, fp) {
 			changed = append(changed, tool)
 		}
 		content["fingerprints.json"], err = json.Marshal(fp)
@@ -1482,7 +1531,21 @@ func (a *Activator) finish(id, status string) {
 }
 
 func (a *Activator) finishGeneration(id, status string, generation int) {
-	if err := a.writeState(State{Request: a.Request, Version: 1, ID: id, Status: status, Generation: generation}); err != nil {
+	state := State{Request: a.Request, Version: 1, ID: id, Status: status, Generation: generation}
+	if status == StatusRollbackFailed {
+		// Recovery will retry this transaction, even if current is gone.
+		open, err := a.readState()
+		if err != nil {
+			a.logf("reading the rollback journal failed: %v", err)
+			return
+		}
+		state.Request = open.Request
+		state.ID = open.ID
+		state.Journal = open.Journal
+		state.Base = open.Base
+		state.PendingGeneration = open.PendingGeneration
+	}
+	if err := a.writeState(state); err != nil {
 		a.logf("recording status %s failed: %v", status, err)
 	}
 }

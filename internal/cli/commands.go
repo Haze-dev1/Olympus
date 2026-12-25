@@ -128,6 +128,10 @@ func manageGeneration(command string, in eval.Inputs, g *generation.Generation, 
 		if json.Unmarshal(b, &expected) != nil || !reflect.DeepEqual(expected, snapshot) {
 			return fail(errors.New("saved plan is stale: generation, server current or secrets changed; run olym plan"))
 		}
+		c.ExpectedBaseline, err = activate.BaselineDigest(snapshot.Baseline)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	// Semantic reads are optional. Compare still reports every changed path.
 	changedFiles := plan.ChangedFiles(g.Manifest, current)
@@ -293,8 +297,8 @@ func serverCommand(command string, s *stack.Stack, known, activator string, keep
 		code, e := c.Rollback(ctx)
 		if code == 1 && !errors.Is(e, activate.ErrRollbackChanged) {
 			// The detached activator returns only an exit code.
-			if missing := c.CheckRollback(ctx); missing != nil {
-				e = missing
+			if reason := c.CheckRollback(ctx); reason != nil {
+				e = reason
 			}
 		}
 		if e != nil {
