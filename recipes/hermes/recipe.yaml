@@ -12,8 +12,10 @@ env:
 # website/docs/user-guide/docker.md): s6 supervises the gateway and the command
 # keeps the container alive.
 command: [gateway, run]
+runtime:
+  no_new_privileges: true
 health:
-  command: [hermes, --version]
+  command: [sh, -c, "hermes gateway status | grep -q 'Gateway is running'"]
   timeout: 60s
 secrets:
   model-key:

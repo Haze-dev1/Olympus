@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -822,7 +823,7 @@ func TestComposeCommandsAreScopedAndListed(t *testing.T) {
 	for _, want := range []string{
 		"compose -p olympus -f /srv/compose.yaml pull",
 		"compose -p olympus -f /srv/compose.yaml up -d --no-build --pull never --remove-orphans",
-		"compose -p olympus -f /srv/compose.yaml up -d --no-build --pull never --force-recreate observatory notes",
+		"compose -p olympus -f /srv/compose.yaml up -d --no-build --pull never --force-recreate --remove-orphans observatory notes",
 		"compose -p olympus -f /srv/compose.yaml down --remove-orphans",
 	} {
 		if !strings.Contains(got, want) {
@@ -1430,6 +1431,313 @@ func TestPostInstall(t *testing.T) {
 				if got := f.runner.count("exec"); got != 2 {
 					t.Fatalf("hook count got %d, want 2", got)
 				}
+			}
+		})
+	}
+}
+
+type fakeImagePrunerRunner struct {
+	*fakeRunner
+	pruned []string
+	kept   map[string]bool
+}
+
+func (r *fakeImagePrunerRunner) PruneImages(_ context.Context, keep map[string]bool) ([]string, error) {
+	r.kept = map[string]bool{}
+	for k, v := range keep {
+		r.kept[k] = v
+	}
+	return r.pruned, nil
+}
+
+func TestGCUnlinksGenerationsBeforeDeletingStore(t *testing.T) {
+	f := newFixture(t)
+	first := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	second := f.addGeneration(t, "gen2", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	f.activate(t, first)
+	f.activate(t, second)
+
+	var logBuf safeBuffer
+	f.Log = &logBuf
+
+	if _, err := f.GC(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	out := logBuf.String()
+	genIdx := strings.Index(out, "deleted generations/1")
+	storeIdx := strings.Index(out, "deleted store entry gen-"+first)
+	if genIdx < 0 || storeIdx < 0 {
+		t.Fatalf("missing expected GC log entries in:\n%s", out)
+	}
+	if genIdx > storeIdx {
+		t.Fatalf("GC deleted store entry before unlinking generations/1:\n%s", out)
+	}
+}
+
+func TestGCRecentToleratesBackwardClockSkew(t *testing.T) {
+	f := newFixture(t)
+	now := f.clock.Now()
+	cases := []struct {
+		name   string
+		offset time.Duration // ModTime = now + offset
+		want   bool
+	}{
+		{name: "five minutes old", offset: -5 * time.Minute, want: true},
+		{name: "five minutes ahead (backward NTP step)", offset: 5 * time.Minute, want: true},
+		{name: "fourteen minutes ahead", offset: 14 * time.Minute, want: true},
+		{name: "two hours ahead (beyond skew window)", offset: 2 * time.Hour, want: false},
+		{name: "two hours old (past upload grace)", offset: -2 * time.Hour, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "entry")
+			if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mt := now.Add(tc.offset)
+			if err := os.Chtimes(p, mt, mt); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.recent(p); got != tc.want {
+				t.Fatalf("recent(offset=%s) = %v, want %v", tc.offset, got, tc.want)
+			}
+		})
+	}
+
+	// End-to-end: a newly arrived secrets payload and uploaded store entry
+	// stamped 5 minutes ahead of a stepped-back clock survive GC.
+	first := f.addGeneration(t, "gen1", map[string]generation.Tool{"observatory": tool()}, "services: {}\n")
+	f.activate(t, first)
+	payloadFile := filepath.Join(f.Root, "secrets-0123456789abcdef0123456789abcdef.incoming")
+	if err := os.WriteFile(payloadFile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	incoming := filepath.Join(f.Root, "store", "fresh-upload")
+	if err := os.MkdirAll(incoming, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	future := now.Add(5 * time.Minute)
+	for _, p := range []string{payloadFile, incoming} {
+		if err := os.Chtimes(p, future, future); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.GC(context.Background(), 5); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(payloadFile) {
+		t.Fatal("GC deleted an in-flight secrets payload during backward clock skew")
+	}
+	if !exists(incoming) {
+		t.Fatal("GC deleted a fresh upload during backward clock skew")
+	}
+}
+
+func TestGCPrunesRemovedToolSecretsOldLogsAndUnusedImages(t *testing.T) {
+	f := newFixture(t)
+	pruner := &fakeImagePrunerRunner{
+		fakeRunner: f.runner,
+		pruned:     []string{"olympus/oldtool:sha256-000000000000"},
+	}
+	f.Runner = pruner
+
+	oldTool := tool("old_key")
+	oldTool.Image = "olympus/oldtool:sha256-000000000000"
+	keptTool := tool("kept_key")
+	keptTool.Image = "olympus/kepttool:sha256-111111111111"
+
+	first := f.addGeneration(t, "gen1", map[string]generation.Tool{
+		"oldtool":  oldTool,
+		"kepttool": keptTool,
+	}, "services: {}\n")
+	writePayload(t, f.PayloadPath(), `{"version":1,"tools":{"oldtool":{"secrets":{"old_key":"v1"}},"kepttool":{"secrets":{"kept_key":"v2"}}}}`)
+	f.activate(t, first)
+
+	second := f.addGeneration(t, "gen2", map[string]generation.Tool{
+		"kepttool": keptTool,
+	}, "services: {}\n")
+	f.activate(t, second)
+
+	// Create one old log (>30 days) and a symlink under secrets/ that must not be followed.
+	oldLog := filepath.Join(f.Root, "log", "20260101T000000Z-activate.log")
+	if err := os.WriteFile(oldLog, []byte("old-log-bytes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ancient := f.clock.Now().Add(-45 * 24 * time.Hour)
+	if err := os.Chtimes(oldLog, ancient, ancient); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(f.Root, "secrets", "linktool")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create 55 logs older than uploadGrace so count-based pruning removes the oldest beyond 50.
+	twoHoursAgo := f.clock.Now().Add(-2 * time.Hour)
+	for i := range 55 {
+		p := filepath.Join(f.Root, "log", fmt.Sprintf("20261019T00%02d00Z-activate.log", i))
+		if err := os.WriteFile(p, []byte("log\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, twoHoursAgo, twoHoursAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := f.GC(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if exists(f.secretsDir("oldtool")) {
+		t.Error("removed tool secrets directory survived GC")
+	}
+	if !exists(f.secretsDir("kepttool")) {
+		t.Error("kept tool secrets directory was deleted by GC")
+	}
+	if !exists(outside) {
+		t.Error("symlink target outside secrets was deleted")
+	}
+	if exists(oldLog) {
+		t.Error("old log (>30d) survived GC")
+	}
+	// The active GC log itself must still exist.
+	activeLog := filepath.Join(f.Root, "log", f.clock.Now().UTC().Format("20060102T150405Z")+"-gc.log")
+	if !exists(activeLog) {
+		t.Error("active GC log was deleted")
+	}
+	if !slices.Contains(result.Entries, "secrets/oldtool") {
+		t.Errorf("GC entries missing secrets/oldtool: %v", result.Entries)
+	}
+	if !slices.Contains(result.Entries, "log/20260101T000000Z-activate.log") {
+		t.Errorf("GC entries missing pruned old log: %v", result.Entries)
+	}
+	if !slices.Contains(result.Entries, "image/olympus/oldtool:sha256-000000000000") {
+		t.Errorf("GC entries missing pruned built image: %v", result.Entries)
+	}
+	if !pruner.kept["olympus/kepttool:sha256-111111111111"] || pruner.kept["olympus/oldtool:sha256-000000000000"] {
+		t.Errorf("PruneImages keep set = %v, want only kepttool image", pruner.kept)
+	}
+}
+
+func TestRollbackSecretEnvCompatibility(t *testing.T) {
+	cases := []struct {
+		name      string
+		first     generation.Tool
+		second    generation.Tool
+		payload1  string
+		payload2  string
+		wantAllow bool
+	}{
+		{
+			name: "changed env mapping refuses rollback",
+			first: generation.Tool{
+				Hash:       generation.Hash([]byte("t1")),
+				Image:      "example/tool@sha256:" + strings.Repeat("a", 64),
+				Files:      map[string]string{},
+				Secrets:    []string{"model-key"},
+				SecretEnvs: map[string]string{"model-key": "OLD_API_KEY"},
+			},
+			second: generation.Tool{
+				Hash:       generation.Hash([]byte("t2")),
+				Image:      "example/tool@sha256:" + strings.Repeat("b", 64),
+				Files:      map[string]string{},
+				Secrets:    []string{"model-key"},
+				SecretEnvs: map[string]string{"model-key": "NEW_API_KEY"},
+			},
+			payload1:  `{"version":1,"tools":{"demo":{"secrets":{"model-key":"v1"},"environment":{"OLD_API_KEY":"v1"}}}}`,
+			payload2:  `{"version":1,"tools":{"demo":{"secrets":{"model-key":"v1"},"environment":{"NEW_API_KEY":"v1"}}}}`,
+			wantAllow: false,
+		},
+		{
+			name: "swapped env mappings refuse rollback",
+			first: generation.Tool{
+				Hash:       generation.Hash([]byte("s1")),
+				Image:      "example/tool@sha256:" + strings.Repeat("a", 64),
+				Files:      map[string]string{},
+				Secrets:    []string{"a", "b"},
+				SecretEnvs: map[string]string{"a": "ENV_X", "b": "ENV_Y"},
+			},
+			second: generation.Tool{
+				Hash:       generation.Hash([]byte("s2")),
+				Image:      "example/tool@sha256:" + strings.Repeat("b", 64),
+				Files:      map[string]string{},
+				Secrets:    []string{"a", "b"},
+				SecretEnvs: map[string]string{"a": "ENV_Y", "b": "ENV_X"},
+			},
+			payload1:  `{"version":1,"tools":{"demo":{"secrets":{"a":"va","b":"vb"},"environment":{"ENV_X":"va","ENV_Y":"vb"}}}}`,
+			payload2:  `{"version":1,"tools":{"demo":{"secrets":{"a":"va","b":"vb"},"environment":{"ENV_Y":"va","ENV_X":"vb"}}}}`,
+			wantAllow: false,
+		},
+		{
+			name: "matching secret names and env mappings allow rollback",
+			first: generation.Tool{
+				Hash:       generation.Hash([]byte("m1")),
+				Image:      "example/tool@sha256:" + strings.Repeat("a", 64),
+				Files:      map[string]string{},
+				Secrets:    []string{"model-key"},
+				SecretEnvs: map[string]string{"model-key": "API_KEY"},
+			},
+			second: generation.Tool{
+				Hash:       generation.Hash([]byte("m2")),
+				Image:      "example/tool@sha256:" + strings.Repeat("b", 64),
+				Files:      map[string]string{},
+				Secrets:    []string{"model-key"},
+				SecretEnvs: map[string]string{"model-key": "API_KEY"},
+			},
+			payload1:  `{"version":1,"tools":{"demo":{"secrets":{"model-key":"v1"},"environment":{"API_KEY":"v1"}}}}`,
+			payload2:  `{"version":1,"tools":{"demo":{"secrets":{"model-key":"v2"},"environment":{"API_KEY":"v2"}}}}`,
+			wantAllow: true,
+		},
+		{
+			name: "legacy manifest lacking SecretEnvs remains backwards compatible",
+			first: generation.Tool{
+				Hash:    generation.Hash([]byte("l1")),
+				Image:   "example/tool@sha256:" + strings.Repeat("a", 64),
+				Files:   map[string]string{},
+				Secrets: []string{"model-key"},
+			},
+			second: generation.Tool{
+				Hash:       generation.Hash([]byte("l2")),
+				Image:      "example/tool@sha256:" + strings.Repeat("b", 64),
+				Files:      map[string]string{},
+				Secrets:    []string{"model-key"},
+				SecretEnvs: map[string]string{"model-key": "API_KEY"},
+			},
+			payload1:  `{"version":1,"tools":{"demo":{"secrets":{"model-key":"v1"},"environment":{"API_KEY":"v1"}}}}`,
+			payload2:  `{"version":1,"tools":{"demo":{"secrets":{"model-key":"v2"},"environment":{"API_KEY":"v2"}}}}`,
+			wantAllow: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			first := f.addGeneration(t, "first", map[string]generation.Tool{"demo": tc.first}, "services: {}\n")
+			writePayload(t, f.PayloadPath(), tc.payload1)
+			f.activate(t, first)
+
+			second := f.addGeneration(t, "second", map[string]generation.Tool{"demo": tc.second}, "services: {}\n")
+			writePayload(t, f.PayloadPath(), tc.payload2)
+			f.activate(t, second)
+
+			if !tc.wantAllow {
+				err := f.Rollback(context.Background())
+				if !errors.Is(err, ErrNoPrevious) || !strings.Contains(err.Error(), "secret environment mappings") {
+					t.Fatalf("Rollback err = %v, want ErrNoPrevious about secret environment mappings", err)
+				}
+				return
+			}
+			result := make(chan error, 1)
+			go func() { result <- f.Rollback(context.Background()) }()
+			state := f.waitAwaiting(t)
+			if err := f.Confirm(first, state.Nonce); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.wait(t, result); err != nil {
+				t.Fatalf("Rollback unexpectedly failed: %v", err)
 			}
 		})
 	}

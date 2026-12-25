@@ -67,6 +67,9 @@ func TestRealStackGolden(t *testing.T) {
 		t.Fatalf("unexpected warnings: %v", g.Warnings)
 	}
 	if *updateGolden {
+		if e := os.RemoveAll("../../testdata/golden-real"); e != nil {
+			t.Fatal(e)
+		}
 		for p, b := range g.Files {
 			target := filepath.Join("../../testdata/golden-real", p)
 			if e := os.MkdirAll(filepath.Dir(target), 0700); e != nil {
@@ -210,8 +213,8 @@ func TestRealStackCompose(t *testing.T) {
 	if bytes.Contains(g.Files["compose.yaml"], []byte("DISCORD_BOT_TOKEN")) {
 		t.Errorf("secret token DISCORD_BOT_TOKEN leaked into compose.yaml")
 	}
-	if bytes.Contains(g.Files["manifest.json"], []byte("DISCORD_BOT_TOKEN")) {
-		t.Errorf("secret token DISCORD_BOT_TOKEN leaked into manifest.json")
+	if got := g.Manifest.Tools["hermes"].SecretEnvs["discord-token"]; got != "DISCORD_BOT_TOKEN" {
+		t.Errorf("hermes secret_envs[discord-token] = %q, want %q", got, "DISCORD_BOT_TOKEN")
 	}
 
 	for _, name := range []string{"hermes", "codex", "opencode"} {

@@ -1,5 +1,5 @@
 {
-  "id": "sha256-1c15293bb26162a1cc1ff303a9e8cce455104f1ba583bb096bc9140ca8c94533",
+  "id": "sha256-918a73ad0961a3f39c52d2a1c46623acebc400ccd884e027ec88ee55a211da16",
   "inputs": {
     "recipes": "sha256-1f97f6d114240bca74b3d64de9a6fc14d2f218f7f73e15e919e36bf942b7a64c"
   },
@@ -18,6 +18,10 @@
         "timeout": "60s"
       },
       "image": "ghcr.io/openclaw/openclaw:2026.11.1@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "secret_envs": {
+        "gateway-token": "OPENCLAW_GATEWAY_TOKEN",
+        "model-key": "ANTHROPIC_API_KEY"
+      },
       "secrets": [
         "gateway-token",
         "model-key"

@@ -44,7 +44,13 @@ Sources checked 2026-10-19 and recorded in `docs/Sources/recipe-research.md`; im
   platform files under `hermes_cli/`, which was wrong.
   Source: <https://github.com/NousResearch/hermes-agent/tree/v0.22.7>.
 - Health: the API server on 8642 is off unless `API_SERVER_ENABLED=true`, so the
-  health check uses `hermes --version` instead of HTTP. No port is published.
+  health check runs `sh -c "hermes gateway status | grep -q 'Gateway is running'"`
+  to verify the s6-supervised `gateway run` service is alive (rather than only
+  checking `hermes --version`). No port is published.
+- Runtime: `runtime.no_new_privileges: true` is enabled; the image starts as
+  root and drops privileges to `hermes` via `s6-setuidgid` without requiring
+  setuid escalation. Live QEMU lab verification of the updated health check and
+  `no_new_privileges` is tracked in `docs/tracker/features/recipe-catalog.md`.
 
 ## UNVERIFIED
 

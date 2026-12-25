@@ -144,6 +144,55 @@ func TestPreflightWarnsForLowMemory(t *testing.T) {
 	}
 }
 
+func TestPreflightWarnsForCombinedLowMemory(t *testing.T) {
+	cases := []struct {
+		name         string
+		memKB        string
+		minRAM       map[string]uint64
+		wantWarnings int
+		wantSubstr   string
+	}{
+		{
+			name:         "two tools individually fit but combined exceeds RAM",
+			memKB:        "6291456", // 6 GiB (~6.4 GB)
+			minRAM:       map[string]uint64{"codex": 4_000_000_000, "hermes": 4_000_000_000},
+			wantWarnings: 1,
+			wantSubstr:   "combined RAM",
+		},
+		{
+			name:         "two tools fit comfortably",
+			memKB:        "16777216", // 16 GiB
+			minRAM:       map[string]uint64{"codex": 4_000_000_000, "hermes": 4_000_000_000},
+			wantWarnings: 0,
+		},
+		{
+			name:         "two tools both exceed RAM individually and combined",
+			memKB:        "2097152", // 2 GiB
+			minRAM:       map[string]uint64{"codex": 4_000_000_000, "hermes": 4_000_000_000},
+			wantWarnings: 3,
+			wantSubstr:   "combined RAM",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			responses := healthyResponses()
+			responses[cmdMemory] = "MemTotal:        " + tc.memKB + " kB\n"
+			req := baseRequest()
+			req.MinRAM = tc.minRAM
+			report, err := (&Client{Conn: preflightConn(t, responses, nil)}).Preflight(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Warnings) != tc.wantWarnings {
+				t.Fatalf("warnings (%d) = %v, want %d", len(report.Warnings), report.Warnings, tc.wantWarnings)
+			}
+			if tc.wantSubstr != "" && !strings.Contains(strings.Join(report.Warnings, "\n"), tc.wantSubstr) {
+				t.Fatalf("warnings = %v, want substring %q", report.Warnings, tc.wantSubstr)
+			}
+		})
+	}
+}
+
 func TestPreflightDiskThresholds(t *testing.T) {
 	responses := healthyResponses()
 	responses[cmdDisk] = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 10000000 9600000 400000 96% /var\n"

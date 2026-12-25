@@ -1,7 +1,7 @@
 {
-  "id": "sha256-68494250972892464eaf270898d1049815aabbe058b6d00a9637a72ccab2b9f3",
+  "id": "sha256-3fa37ff6762fe73f1b131ec3a9ed8b690a6fc988d630381128f120cd5f38d760",
   "inputs": {
-    "recipes": "sha256-870905ee571a45b930f1774884bee14f52f63aefce11e33d7ce69828720d4b6b"
+    "recipes": "sha256-d4566c227871c6b1e6158091b9a6d72bbc13467625c5b3688da8bf0d4c012a1e"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -12,7 +12,7 @@
         "/root/.olympus-build/package-lock.json": "sha256-07f71ebc953b423e1b627f79842a0042a5b2f37cac4d4cfe286f32b49401eba2",
         "/root/.olympus-build/package.json": "sha256-b77493f6fd4b00226b3fca9aed37ec462012a4954e4cf596f3adc20a4bb28d0a"
       },
-      "hash": "sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c",
+      "hash": "sha256-317fc9d8b98e769b2a180913fa3f30b6e232ec217ae8e12950d7614e8180d4be",
       "health": {
         "command": [
           "codex",
@@ -21,6 +21,10 @@
         "timeout": "60s"
       },
       "image": "olympus/codex:sha256-3c8bea06f27b",
+      "secret_envs": {
+        "api-key": "CODEX_API_KEY",
+        "github-token": "GITHUB_TOKEN"
+      },
       "secrets": [
         "api-key",
         "github-token"
@@ -32,15 +36,22 @@
         "/opt/data/skills/.olympus-managed-files": "sha256-6010f28d44d93f45e923ed30b6879219b49abe1092286b1aaba8fe724088fc03",
         "/opt/data/skills/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-2cf5bbcc25d6c8c9eead572278a6d0058b22d493362fc57900a2b5c2f2e813de",
+      "hash": "sha256-57055edbb9836fdda193f1447f0a5a69108760657ba4746eef9858485eb1eb8f",
       "health": {
         "command": [
-          "hermes",
-          "--version"
+          "sh",
+          "-c",
+          "hermes gateway status | grep -q 'Gateway is running'"
         ],
         "timeout": "60s"
       },
       "image": "nousresearch/hermes-agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "secret_envs": {
+        "discord-token": "DISCORD_BOT_TOKEN",
+        "github-token": "GITHUB_TOKEN",
+        "model-key": "ANTHROPIC_API_KEY",
+        "telegram-token": "TELEGRAM_BOT_TOKEN"
+      },
       "secrets": [
         "discord-token",
         "github-token",
@@ -53,7 +64,7 @@
         "/root/.config/opencode/opencode.json": "sha256-9765633802f5a3692220f9d994f73c87edee3ba4965559ee1de1b0f9cdcf536a",
         "/root/.config/opencode/skill/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-083c333b156cc396e9ae274bce1409cb85be385500369c014787eae90acae98f",
+      "hash": "sha256-e6a6539caf76a431351fb5c0bd5710207a12cd25a38921d2d23e77c950f1fed7",
       "health": {
         "http": {
           "path": "/global/health",
@@ -62,6 +73,10 @@
         "timeout": "60s"
       },
       "image": "ghcr.io/anomalyco/opencode@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "secret_envs": {
+        "github-token": "GITHUB_TOKEN",
+        "model-key": "ANTHROPIC_API_KEY"
+      },
       "secrets": [
         "github-token",
         "model-key"

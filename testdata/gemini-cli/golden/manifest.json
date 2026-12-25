@@ -1,7 +1,7 @@
 {
-  "id": "sha256-657cd1f43cb2a891ddfbf9f83fb918e1ca6ecdd3a7de236232bb049c4b813558",
+  "id": "sha256-a51dc480e54a06c897258c40822d8875f1a62c640a02f6a30573348790f495ae",
   "inputs": {
-    "recipes": "sha256-072542166ed30253c70595b4d728746d0ff4598d61b5262aa0b54b339ab89cb7"
+    "recipes": "sha256-3756e979018455bd652c5202d96536ab0d81b9dabe6d2b42795876902e9164b0"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -13,7 +13,7 @@
         "/root/.olympus-build/package-lock.json": "sha256-8bb99c9efaf203f260b5392d93901993cd91b6f21b074784a80528417947673d",
         "/root/.olympus-build/package.json": "sha256-b0645a611fd375e962cbc70d84d77aaf4b5a953ac19963c1376064d9d8719408"
       },
-      "hash": "sha256-4d389483400f77944ccf29618f760cc8f18b806c0171278aa71294779ae1b7f5",
+      "hash": "sha256-91fbc9b5e7c74377753550b44d2e49f143b9e2989a7fbbda47ab5f8460f055b7",
       "health": {
         "command": [
           "gemini",
@@ -22,6 +22,10 @@
         "timeout": "60s"
       },
       "image": "olympus/gemini:sha256-74ac91570b34",
+      "secret_envs": {
+        "github-token": "GITHUB_TOKEN",
+        "model-key": "GEMINI_API_KEY"
+      },
       "secrets": [
         "github-token",
         "model-key"

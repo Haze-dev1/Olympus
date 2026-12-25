@@ -1,5 +1,5 @@
 {
-  "id": "sha256-7b0dbd57f718a01a0593090efbf74d6554db22cdb28be03e06b112976694fac5",
+  "id": "sha256-049a3ff5516a4ac1c7dfd9001af1d09b7c7fcfe3db3cf57b7c184cba2dc45932",
   "inputs": {
     "recipes": "sha256-64e5f7a3e637bc965aa08fc6cb2cf54c06cfda9f551e583390d0907f5eae1795"
   },
@@ -18,6 +18,11 @@
         "timeout": "60s"
       },
       "image": "ghcr.io/nightly-labs/openbot:0.62.0",
+      "secret_envs": {
+        "cline-key": "CLINE_API_KEY",
+        "cursor-key": "CURSOR_API_KEY",
+        "xai-key": "XAI_API_KEY"
+      },
       "secrets": [
         "cline-key",
         "cursor-key",

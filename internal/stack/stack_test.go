@@ -157,3 +157,59 @@ func TestLargeIntegerValidationAndDecode(t *testing.T) {
 		t.Fatalf("typed integers changed: %#v", s.Server)
 	}
 }
+
+func TestBoundaryInputValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"valid ipv4 host", "server: {host: 203.0.113.10, user: ubuntu}\nagents: {a: {recipe: observatory, image_tag: v1.2.3-rc_1}}\n", ""},
+		{"valid ipv6 host", "server: {host: '2001:db8::1', user: root}\nagents: {a: {recipe: observatory}}\n", ""},
+		{"valid ipv6 loopback", "server: {host: '::1', user: ops_user}\nagents: {a: {recipe: observatory}}\n", ""},
+		{"valid fqdn trailing dot", "server: {host: srv-01.example.test., user: deploy.1}\nagents: {a: {recipe: observatory}}\n", ""},
+		{"valid telegram numeric allow", valid + "    channels: {telegram: {token: '${TG}', allow: ['123456789', '987654321']}}\n", ""},
+		{"valid discord allow", valid + "    channels: {discord: {token: '${DC}', allow: ['123456789', 'alice']}}\n", ""},
+		{"host leading dash option injection", "server: {host: '-oProxyCommand=id'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"host whitespace", "server: {host: 'example.test bad'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"host control char", "server: {host: \"example.test\\nbad\"}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"host with user", "server: {host: 'root@example.test'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"host with path", "server: {host: 'example.test/path'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"host with port", "server: {host: 'example.test:22'}\nagents: {a: {recipe: observatory}}\n", "valid hostname"},
+		{"host bracketed ipv6", "server: {host: '[::1]'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"host invalid ipv4", "server: {host: '999.999.999.999'}\nagents: {a: {recipe: observatory}}\n", "valid hostname"},
+		{"host double dot", "server: {host: 'a..example.test'}\nagents: {a: {recipe: observatory}}\n", "valid hostname"},
+		{"user leading dash", "server: {host: example.test, user: '-oStrictHostKeyChecking=no'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"user path traversal", "server: {host: example.test, user: '../root'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"user whitespace", "server: {host: example.test, user: 'root user'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"user too long", "server: {host: example.test, user: '" + strings.Repeat("a", 33) + "'}\nagents: {a: {recipe: observatory}}\n", "pattern"},
+		{"image_tag leading dash", "server: {host: example.test}\nagents: {a: {recipe: observatory, image_tag: '-bad'}}\n", "pattern"},
+		{"image_tag path traversal", "server: {host: example.test}\nagents: {a: {recipe: observatory, image_tag: '../etc'}}\n", "pattern"},
+		{"image_tag digest injection", "server: {host: example.test}\nagents: {a: {recipe: observatory, image_tag: '1.0@sha256:abcd'}}\n", "pattern"},
+		{"image_tag whitespace", "server: {host: example.test}\nagents: {a: {recipe: observatory, image_tag: '1.0 2.0'}}\n", "pattern"},
+		{"image_tag too long", "server: {host: example.test}\nagents: {a: {recipe: observatory, image_tag: '" + strings.Repeat("a", 129) + "'}}\n", "pattern"},
+		{"telegram username rejected", valid + "    channels: {telegram: {token: '${TG}', allow: ['@alice']}}\n", "numeric user ID"},
+		{"telegram plain name rejected", valid + "    channels: {telegram: {token: '${TG}', allow: ['alice']}}\n", "numeric user ID"},
+		{"telegram zero rejected", valid + "    channels: {telegram: {token: '${TG}', allow: ['0']}}\n", "numeric user ID"},
+		{"telegram negative rejected", valid + "    channels: {telegram: {token: '${TG}', allow: ['-12345']}}\n", "numeric user ID"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, d := Parse("stack.yaml", []byte(tc.body))
+			var msgs []string
+			for _, e := range d.Errors {
+				msgs = append(msgs, e.Message)
+			}
+			joined := strings.Join(msgs, "\n")
+			if tc.want == "" {
+				if joined != "" {
+					t.Fatalf("unexpected errors: %s", joined)
+				}
+				return
+			}
+			if !strings.Contains(joined, tc.want) {
+				t.Fatalf("got %q, want substring %q", joined, tc.want)
+			}
+		})
+	}
+}

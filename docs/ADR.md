@@ -71,6 +71,7 @@ New ADRs go at the end, take the next number and follow the [template](#template
 | [0063](#0063-harden-generation-and-activation-from-the-pre-v1-review) | Harden generation and activation from the pre-v1 review | Accepted, amends 0015, 0017 and 0030 |
 | [0064](#0064-expose-pending-activation-recovery-to-status-and-apply) | Expose pending activation recovery to status and apply | Accepted |
 | [0065](#0065-treat-api-key-secrets-as-the-provider-login) | Treat API key secrets as the provider login | Accepted |
+| [0066](#0066-harden-init-writes-gc-lifecycle-secret-mappings-preflight-and-recipe-defaults) | Harden init writes, GC lifecycle, secret mappings, preflight, and recipe defaults | Accepted, amends 0036, 0044, 0045 and 0063 |
 
 ## 0001. Record architecture decisions as ADRs in this repo
 
@@ -1993,6 +1994,42 @@ A recipe secret delivered as an environment variable ending in `_API_KEY` is a p
 - **Add a `login` field to recipe secrets:** precise, but the recipe schema rejects unknown keys, so an older CLI could not read a newer catalog. Worth revisiting when a recipe breaks the naming rule.
 - **List tool names in the CLI:** every new recipe would need a code change.
 - **Warn about every secret not given:** `github-token` is often left out on purpose, so the warning would be noise.
+
+## 0066. Harden init writes, GC lifecycle, secret mappings, preflight, and recipe defaults
+
+- **Status:** Accepted, amends 0036, 0044, 0045 and 0063
+- **Date:** 2026-12-25
+
+### Context
+
+Pre-release auditing (issue #89) surfaced operational and security gaps across generation evaluation, garbage collection, secret rollback safety, input validation, server preparation, and recipe defaults:
+
+- `<tool>-init` overwrote writable configs and copied skills in place with `cp` while the prior container could still be reading them.
+- `GC` deleted store entries before unlinking retired `generations/<n>` symlinks, treated negative file ages from backward NTP clock steps as stale, and never reclaimed removed-tool secret directories, old activator logs, or unused `olympus/*` built images.
+- `compatibleSecrets` checked secret names only, allowing a rollback across renamed or swapped `env` variable mappings.
+- `server.host`, `server.user`, `image_tag`, and Telegram `allow` entries lacked strict format validation at `olym check`; preflight checked `min_ram` only per tool rather than summed across tools; `Recreate` omitted `--remove-orphans`.
+- `DockerInstallSteps` trusted Docker's apt GPG key via TOFU without verifying its fingerprint; `knownAlgorithms` stopped at the first unparseable `known_hosts` line; 9 of 11 recipes omitted `runtime.no_new_privileges: true`; Hermes's health check ran only `hermes --version`.
+
+### Decision
+
+- `<tool>-init` writes every managed config, copied skill, and skill ledger through `atomic_copy`: `check_path` validates both destination and sibling temp `.olympus-tmp-<base>` inside the tool volume root, rejects directory targets, copies to the sibling temp file, renames atomically with `mv -f`, and removes the temp file on failure.
+- `GC` unlinks retired `generations/<n>` symlinks before deleting store entries, tolerates up to 15 minutes of backward clock skew in `recent()`, and prunes unreferenced removed-tool directories under `/var/lib/olympus/secrets/<tool>/`, old logs under `/var/lib/olympus/log/` (keeping the active log, recent logs, and up to 50 logs within 30 days), and unused locally built images matching `^olympus/[a-z][a-z0-9-]{0,30}:sha256-[0-9a-f]{12}$` (A11).
+- `generation.Tool` records optional `secret_envs` (secret name → environment variable name) in `manifest.json`. `compatibleSecrets` refuses rollback when `secret_envs` or the on-disk `environment` variable set differs, while staying backwards-compatible with older manifests that omit `secret_envs`. `Compose.Recreate` passes `--remove-orphans`.
+- `stack.Parse`, `schemas/stack.schema.json`, and `eval` reject invalid `server.host`, `server.user`, `image_tag`, and non-numeric Telegram `allow` user IDs. `Preflight` additionally warns when the combined `min_ram` of multiple tools exceeds server RAM.
+- `DockerInstallSteps` installs `gnupg`, downloads Docker's key to a temp path, and verifies with `gpg --batch --show-keys --with-colons` that the sole primary key fingerprint equals `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` before publishing `/etc/apt/keyrings/docker.asc`. `knownAlgorithms` parses `known_hosts` line-by-line and skips unparseable lines.
+- All 11 shipped recipes enable `runtime.no_new_privileges: true`, and `recipes/hermes/recipe.yaml` checks `hermes gateway status` for `Gateway is running`.
+
+### Consequences
+
+- Generation manifests gain `secret_envs` for tools declaring secrets, and the 9 newly hardened recipes change tool hashes (`security_opt` and Hermes's health command). Existing servers without `secret_envs` in prior manifests still roll back cleanly.
+- `GC` bounds long-term disk usage across store entries, removed-tool secrets, activator logs, and locally built Olympus images without touching volumes or non-Olympus Docker images.
+- `DockerInstallSteps` adds the `gnupg` package on Ubuntu/Debian hosts to verify the apt key cryptographically before apt trusts it.
+- Live QEMU lab confirmation of all updated recipes, Hermes's gateway health check, and Docker GPG verification runs in the coordinator's Omarchy lab pass.
+
+### Alternatives considered
+
+- **Verify Docker's GPG key by raw file SHA-256 only:** brittle if upstream re-exports armor metadata or extends subkey expiry on the same signing key, whereas verifying the single primary PGP fingerprint via `gpg --show-keys --with-colons` pins the signing key identity and rejects bundled rogue keys.
+- **Allow arbitrary negative ages in `GC.recent()`:** would make a far-future mtime uncollectible forever; bounding backward skew to 15 minutes protects against real NTP steps while keeping collection bounded.
 
 ## Template
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,7 +24,13 @@ type Compose struct {
 	Log io.Writer // optional sink for lifecycle stdout
 }
 
-var _ Runner = Compose{}
+var (
+	_ Runner      = Compose{}
+	_ imagePruner = Compose{}
+
+	// builtImagePattern matches only locally built Olympus images (A11).
+	builtImagePattern = regexp.MustCompile(`^olympus/[a-z][a-z0-9-]{0,30}:sha256-[0-9a-f]{12}$`)
+)
 
 // Pull pulls the generation's images.
 func (c Compose) Pull(ctx context.Context, composeFile string) error {
@@ -72,9 +79,37 @@ func (c Compose) Up(ctx context.Context, composeFile string) error {
 }
 
 // Recreate restarts the selected tools and lets Compose run their init
-// dependencies first. Images are already pulled and built (A7).
+// dependencies first. Images are already pulled and built (A7). Removing
+// orphans avoids port conflicts when replacing a tool alongside secret rotation.
 func (c Compose) Recreate(ctx context.Context, file string, tools []string) error {
-	return c.run(ctx, file, append([]string{"up", "-d", "--no-build", "--pull", "never", "--force-recreate"}, tools...)...)
+	return c.run(ctx, file, append([]string{"up", "-d", "--no-build", "--pull", "never", "--force-recreate", "--remove-orphans"}, tools...)...)
+}
+
+// PruneImages removes locally built Olympus images (olympus/<tool>:sha256-<12hex>)
+// that are not in keep. External and non-Olympus images are never touched (A11).
+func (c Compose) PruneImages(ctx context.Context, keep map[string]bool) ([]string, error) {
+	//nolint:gosec // G204: fixed arguments scoped to olympus/* built image tags (A2, A11)
+	out, err := exec.CommandContext(ctx, c.bin(), "images", "--format", "{{.Repository}}:{{.Tag}}", "--filter", "reference=olympus/*").Output()
+	if err != nil {
+		return nil, fmt.Errorf("activate: list built images: %w", err)
+	}
+	seen := map[string]bool{}
+	var removed []string
+	var removeErr error
+	for ref := range strings.SplitSeq(string(out), "\n") {
+		ref = strings.TrimSpace(ref)
+		if !builtImagePattern.MatchString(ref) || keep[ref] || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		//nolint:gosec // G204: ref matches builtImagePattern and follows -- option terminator (A2, A11)
+		if err := exec.CommandContext(ctx, c.bin(), "image", "rm", "--", ref).Run(); err != nil {
+			removeErr = errors.Join(removeErr, fmt.Errorf("activate: remove image %s: %w", ref, err))
+			continue
+		}
+		removed = append(removed, ref)
+	}
+	return removed, removeErr
 }
 
 // Down removes the project's containers, including orphans, and keeps volumes.

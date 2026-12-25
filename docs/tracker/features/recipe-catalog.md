@@ -604,3 +604,10 @@ Static validation: `go build`, `go vet ./...`, `go test ./...`, `go test -race -
 ### Orchestrator review of OLY-66 (2026-11-22)
 
 Renumbered the ADR to 0056 (0054 and 0055 went to OLY-65) and merged `development`. Both branches had regenerated the Claude Code, Gemini CLI and real-stack goldens, so they were rebuilt from the merged code and checked to carry both OLY-65's stop-on-first-copy-failure init and OLY-66's `--ignore-scripts` builds. The full offline set and whole-tree lint pass. `TestLabRealStack` passes on a fresh Ubuntu 24.04 VM in 310.2 s, building Codex with `npm ci --omit=dev --ignore-scripts` alongside real Hermes and OpenCode.
+
+## Issue #89 · Recipe `no_new_privileges` and Hermes gateway liveness · 2026-12-25
+
+- Enabled `runtime.no_new_privileges: true` on all remaining 9 shipped recipes (`aider`, `claude-code`, `codex`, `gemini-cli`, `goose`, `hermes`, `oh-my-pi`, `opencode`, `pi`) so all 11 shipped recipes enforce `no-new-privileges:true` on both the tool container and any `-init` container. Verified upstream Hermes `v0.22.7` source (`docker/stage2-hook.sh`, `docker/main-wrapper.sh`, `docker/hermes-exec-shim.sh`) only drops privileges from root to `hermes` via `s6-setuidgid` without requiring setuid elevation.
+- Tightened `recipes/hermes/recipe.yaml` health check from `[hermes, --version]` to `[sh, -c, "hermes gateway status | grep -q 'Gateway is running'"]`, verified against upstream `v0.22.7` `hermes_cli/gateway.py` (`get_gateway_runtime_snapshot()` checks both `s6-svstat` for `gateway-default` and `find_gateway_pids()`).
+- Added `TestAllRecipesSetNoNewPrivileges` in `internal/eval/recipes_golden_test.go`, regenerated all affected goldens under `testdata/`, and recorded [ADR 0066](../../ADR.md#0066-harden-init-writes-gc-lifecycle-secret-mappings-preflight-and-recipe-defaults).
+- Offline validation on macOS passed (`go build`, `go vet ./...`, `go vet -tags lab ./...`, `go test -race -short ./internal/eval/...`, `TestExamples`, `gofmt -l .`). Live QEMU lab verification of all 11 recipes with `no_new_privileges: true` and the updated Hermes gateway health check will run in the coordinator's Omarchy QEMU pass.

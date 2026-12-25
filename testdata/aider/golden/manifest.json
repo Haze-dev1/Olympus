@@ -1,7 +1,7 @@
 {
-  "id": "sha256-c183b744ee64d9cdb8cfd31d45e5c92b7ca140aed50d4eb0921c0f5e1fc7ecae",
+  "id": "sha256-b56ade8bd9124c705f0253c266d95c7caa281b7125b4aaf870f9c1a3de455f87",
   "inputs": {
-    "recipes": "sha256-ece578e1135bc07d72cbf5a1c45d617b47cfb12aa654de2f1f71aa5bcb04c332"
+    "recipes": "sha256-339e80ddc2ae12f2003b63c6c4326bc3ddc7c9c6c36b83a026f87299296bde53"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -9,7 +9,7 @@
       "files": {
         "/app/.olympus-build/Dockerfile": "sha256-086ff74fab29d375b4ced11510407b8a82cd721969d87dbf951f3c2beea52be5"
       },
-      "hash": "sha256-dae15cdb2e171f3f3906dbb9e392607757ca036de3b27b8685ca565b22a42c80",
+      "hash": "sha256-c547e2ace7333325161a0d0becb9d77053f35725c0cf6b0eb3f2212f3512e65a",
       "health": {
         "command": [
           "aider",
@@ -18,6 +18,9 @@
         "timeout": "60s"
       },
       "image": "olympus/aider:sha256-47d911366e3e",
+      "secret_envs": {
+        "model-key": "OPENAI_API_KEY"
+      },
       "secrets": [
         "model-key"
       ]

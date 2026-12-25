@@ -33,6 +33,29 @@ const checkPathScript = `check_path() {
 }
 `
 
+// atomicCopyScript writes a managed file or copied skill to a sibling temp
+// file in the same directory and replaces the target with mv -f, so a running
+// container never sees a half-written file during an upgrade.
+const atomicCopyScript = `atomic_copy() {
+ vol="$1"
+ src="$2"
+ dst="$3"
+ check_path "$vol" "$dst"
+ dir=${dst%/*}
+ base=${dst##*/}
+ tmp="$dir/.olympus-tmp-$base"
+ check_path "$vol" "$tmp"
+ [ ! -d "$dst" ] || exit 1
+ [ ! -d "$tmp" ] || exit 1
+ mkdir -p "$dir"
+ if cp "$src" "$tmp" && mv -f "$tmp" "$dst"; then
+  return 0
+ fi
+ rm -f -- "$tmp"
+ exit 1
+}
+`
+
 // pruneSkills removes only files recorded by a previous init. It deliberately
 // leaves directories and unrecorded files alone, including agent-created skills.
 func pruneSkills(volRoot, dir string) (string, error) {

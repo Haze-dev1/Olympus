@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -120,10 +121,25 @@ func (c *Client) Preflight(ctx context.Context, req PreflightRequest) (Preflight
 		warnings = append(warnings, "cannot read server memory; skipped the minimum-memory check")
 	} else if total, ok := parseMemTotal(out); ok {
 		report.RAMBytes = total
+		var totalNeed uint64
+		contributors := 0
 		for _, name := range schema.Keys(req.MinRAM) {
-			if need := req.MinRAM[name]; need > 0 && total < need {
+			need := req.MinRAM[name]
+			if need == 0 {
+				continue
+			}
+			contributors++
+			if need > math.MaxUint64-totalNeed {
+				totalNeed = math.MaxUint64
+			} else {
+				totalNeed += need
+			}
+			if total < need {
 				warnings = append(warnings, fmt.Sprintf("%s: recipe requires at least %s of RAM; the server has %s", name, humanBytes(need), humanBytes(total)))
 			}
+		}
+		if contributors > 1 && total < totalNeed {
+			warnings = append(warnings, fmt.Sprintf("stack tools require at least %s of combined RAM; the server has %s", humanBytes(totalNeed), humanBytes(total)))
 		}
 	} else {
 		warnings = append(warnings, "cannot parse server memory; skipped the minimum-memory check")

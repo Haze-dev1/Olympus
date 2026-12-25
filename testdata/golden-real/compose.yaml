@@ -8,7 +8,7 @@ services:
     build:
       args:
         BASE_IMAGE: node:22-bookworm-slim@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-      context: /var/lib/olympus/store/sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c/files/root/.olympus-build
+      context: /var/lib/olympus/store/sha256-317fc9d8b98e769b2a180913fa3f30b6e232ec217ae8e12950d7614e8180d4be/files/root/.olympus-build
       dockerfile: Dockerfile
     command:
     - sleep
@@ -26,32 +26,34 @@ services:
     networks:
     - codex
     restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: codex_home
       target: /root
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c/files/root/.olympus-build/Dockerfile
+      source: /var/lib/olympus/store/sha256-317fc9d8b98e769b2a180913fa3f30b6e232ec217ae8e12950d7614e8180d4be/files/root/.olympus-build/Dockerfile
       target: /root/.olympus-build/Dockerfile
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c/files/root/.olympus-build/package-lock.json
+      source: /var/lib/olympus/store/sha256-317fc9d8b98e769b2a180913fa3f30b6e232ec217ae8e12950d7614e8180d4be/files/root/.olympus-build/package-lock.json
       target: /root/.olympus-build/package-lock.json
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c/files/root/.olympus-build/package.json
+      source: /var/lib/olympus/store/sha256-317fc9d8b98e769b2a180913fa3f30b6e232ec217ae8e12950d7614e8180d4be/files/root/.olympus-build/package.json
       target: /root/.olympus-build/package.json
       type: bind
   codex-init:
     build:
       args:
         BASE_IMAGE: node:22-bookworm-slim@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-      context: /var/lib/olympus/store/sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c/files/root/.olympus-build
+      context: /var/lib/olympus/store/sha256-317fc9d8b98e769b2a180913fa3f30b6e232ec217ae8e12950d7614e8180d4be/files/root/.olympus-build
       dockerfile: Dockerfile
     entrypoint:
     - /bin/sh
     - -c
-    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\ncheck_path '/root' '/root/.codex/config.toml'\nmkdir -p '/root/.codex' && cp '/olympus-init/0' '/root/.codex/config.toml' || exit 1\n"
+    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\natomic_copy() {\n vol=\"$$1\"\n src=\"$$2\"\n dst=\"$$3\"\n check_path \"$$vol\" \"$$dst\"\n dir=$${dst%/*}\n base=$${dst##*/}\n tmp=\"$$dir/.olympus-tmp-$$base\"\n check_path \"$$vol\" \"$$tmp\"\n [ ! -d \"$$dst\" ] || exit 1\n [ ! -d \"$$tmp\" ] || exit 1\n mkdir -p \"$$dir\"\n if cp \"$$src\" \"$$tmp\" && mv -f \"$$tmp\" \"$$dst\"; then\n  return 0\n fi\n rm -f -- \"$$tmp\"\n exit 1\n}\natomic_copy '/root' '/olympus-init/0' '/root/.codex/config.toml'\n"
     image: olympus/codex:sha256-3c8bea06f27b
     labels:
       org.olympus.role: init
@@ -59,12 +61,14 @@ services:
     networks:
     - codex
     restart: "no"
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: codex_home
       target: /root
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-b39fc4914d43c0227919d30a66098b8857293c2fea421acd75219be9e513b17c/files/root/.codex/config.toml
+      source: /var/lib/olympus/store/sha256-317fc9d8b98e769b2a180913fa3f30b6e232ec217ae8e12950d7614e8180d4be/files/root/.codex/config.toml
       target: /olympus-init/0
       type: bind
   hermes:
@@ -87,6 +91,8 @@ services:
     networks:
     - hermes
     restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: hermes_data
       target: /opt/data
@@ -95,7 +101,7 @@ services:
     entrypoint:
     - /bin/sh
     - -c
-    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\nvol='/opt/data'\nroot='/opt/data/skills'\nledger=\"$$root/.olympus-managed-files\"\ncheck_path \"$$vol\" \"$$ledger\"\nif [ -f \"$$ledger\" ]; then\n while IFS= read -r rel || [ -n \"$$rel\" ]; do\n  case \"$$rel\" in ''|/*|*[!A-Za-z0-9._@+/-]*|'.olympus-managed-files') exit 1;; esac\n  check_path \"$$vol\" \"$$root/$$rel\"\n done < \"$$ledger\"\n while IFS= read -r rel || [ -n \"$$rel\" ]; do\n  rm -f -- \"$$root/$$rel\"\n done < \"$$ledger\"\nfi\ncheck_path '/opt/data' '/opt/data/config.yaml'\nmkdir -p '/opt/data' && cp '/olympus-init/0' '/opt/data/config.yaml' || exit 1\ncheck_path '/opt/data' '/opt/data/skills/deploy-checklist/SKILL.md'\nmkdir -p '/opt/data/skills/deploy-checklist' && cp '/olympus-init/1' '/opt/data/skills/deploy-checklist/SKILL.md' || exit 1\ncheck_path '/opt/data' '/opt/data/skills/.olympus-managed-files'\ncheck_path '/opt/data' '/opt/data/skills/.olympus-managed-files.next'\nmkdir -p '/opt/data/skills' && cp '/olympus-init/2' '/opt/data/skills/.olympus-managed-files.next' && mv -f '/opt/data/skills/.olympus-managed-files.next' '/opt/data/skills/.olympus-managed-files' || exit 1\n"
+    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\natomic_copy() {\n vol=\"$$1\"\n src=\"$$2\"\n dst=\"$$3\"\n check_path \"$$vol\" \"$$dst\"\n dir=$${dst%/*}\n base=$${dst##*/}\n tmp=\"$$dir/.olympus-tmp-$$base\"\n check_path \"$$vol\" \"$$tmp\"\n [ ! -d \"$$dst\" ] || exit 1\n [ ! -d \"$$tmp\" ] || exit 1\n mkdir -p \"$$dir\"\n if cp \"$$src\" \"$$tmp\" && mv -f \"$$tmp\" \"$$dst\"; then\n  return 0\n fi\n rm -f -- \"$$tmp\"\n exit 1\n}\nvol='/opt/data'\nroot='/opt/data/skills'\nledger=\"$$root/.olympus-managed-files\"\ncheck_path \"$$vol\" \"$$ledger\"\nif [ -f \"$$ledger\" ]; then\n while IFS= read -r rel || [ -n \"$$rel\" ]; do\n  case \"$$rel\" in ''|/*|*[!A-Za-z0-9._@+/-]*|'.olympus-managed-files') exit 1;; esac\n  check_path \"$$vol\" \"$$root/$$rel\"\n done < \"$$ledger\"\n while IFS= read -r rel || [ -n \"$$rel\" ]; do\n  rm -f -- \"$$root/$$rel\"\n done < \"$$ledger\"\nfi\natomic_copy '/opt/data' '/olympus-init/0' '/opt/data/config.yaml'\natomic_copy '/opt/data' '/olympus-init/1' '/opt/data/skills/deploy-checklist/SKILL.md'\natomic_copy '/opt/data' '/olympus-init/2' '/opt/data/skills/.olympus-managed-files'\n"
     image: nousresearch/hermes-agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     labels:
       org.olympus.role: init
@@ -103,20 +109,22 @@ services:
     networks:
     - hermes
     restart: "no"
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: hermes_data
       target: /opt/data
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-2cf5bbcc25d6c8c9eead572278a6d0058b22d493362fc57900a2b5c2f2e813de/files/opt/data/config.yaml
+      source: /var/lib/olympus/store/sha256-57055edbb9836fdda193f1447f0a5a69108760657ba4746eef9858485eb1eb8f/files/opt/data/config.yaml
       target: /olympus-init/0
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-2cf5bbcc25d6c8c9eead572278a6d0058b22d493362fc57900a2b5c2f2e813de/files/opt/data/skills/deploy-checklist/SKILL.md
+      source: /var/lib/olympus/store/sha256-57055edbb9836fdda193f1447f0a5a69108760657ba4746eef9858485eb1eb8f/files/opt/data/skills/deploy-checklist/SKILL.md
       target: /olympus-init/1
       type: bind
     - read_only: true
-      source: /var/lib/olympus/store/sha256-2cf5bbcc25d6c8c9eead572278a6d0058b22d493362fc57900a2b5c2f2e813de/files/opt/data/skills/.olympus-managed-files
+      source: /var/lib/olympus/store/sha256-57055edbb9836fdda193f1447f0a5a69108760657ba4746eef9858485eb1eb8f/files/opt/data/skills/.olympus-managed-files
       target: /olympus-init/2
       type: bind
   opencode:
@@ -139,6 +147,8 @@ services:
     ports:
     - 127.0.0.1:4096:4096
     restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: opencode_config
       target: /root/.config/opencode
@@ -147,14 +157,14 @@ services:
       target: /root/.local/share/opencode
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-083c333b156cc396e9ae274bce1409cb85be385500369c014787eae90acae98f/files/root/.config/opencode/skill/deploy-checklist/SKILL.md
+      source: /var/lib/olympus/store/sha256-e6a6539caf76a431351fb5c0bd5710207a12cd25a38921d2d23e77c950f1fed7/files/root/.config/opencode/skill/deploy-checklist/SKILL.md
       target: /root/.config/opencode/skill/deploy-checklist/SKILL.md
       type: bind
   opencode-init:
     entrypoint:
     - /bin/sh
     - -c
-    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\ncheck_path '/root/.config/opencode' '/root/.config/opencode/opencode.json'\nmkdir -p '/root/.config/opencode' && cp '/olympus-init/0' '/root/.config/opencode/opencode.json' || exit 1\n"
+    - "set -eu\ncheck_path() {\n base=\"$$1\"\n target=\"$$2\"\n case \"$$base\" in /*) ;; *) exit 1;; esac\n case \"$$base\" in */) exit 1;; esac\n case \"$$target\" in \"$$base\"/*) ;; *) exit 1;; esac\n case \"$$target\" in */) exit 1;; esac\n rest=$${target#\"$$base\"/}\n current=\"$$base\"\n while [ -n \"$$rest\" ]; do\n  part=$${rest%%/*}\n  if [ \"$$part\" = \"$$rest\" ]; then rest=''; else rest=$${rest#*/}; fi\n  [ -n \"$$part\" ] || exit 1\n  case \"$$part\" in .|..) exit 1;; esac\n  current=\"$$current/$$part\"\n  [ ! -L \"$$current\" ] || exit 1\n done\n}\natomic_copy() {\n vol=\"$$1\"\n src=\"$$2\"\n dst=\"$$3\"\n check_path \"$$vol\" \"$$dst\"\n dir=$${dst%/*}\n base=$${dst##*/}\n tmp=\"$$dir/.olympus-tmp-$$base\"\n check_path \"$$vol\" \"$$tmp\"\n [ ! -d \"$$dst\" ] || exit 1\n [ ! -d \"$$tmp\" ] || exit 1\n mkdir -p \"$$dir\"\n if cp \"$$src\" \"$$tmp\" && mv -f \"$$tmp\" \"$$dst\"; then\n  return 0\n fi\n rm -f -- \"$$tmp\"\n exit 1\n}\natomic_copy '/root/.config/opencode' '/olympus-init/0' '/root/.config/opencode/opencode.json'\n"
     image: ghcr.io/anomalyco/opencode@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     labels:
       org.olympus.role: init
@@ -162,6 +172,8 @@ services:
     networks:
     - opencode
     restart: "no"
+    security_opt:
+    - no-new-privileges:true
     volumes:
     - source: opencode_config
       target: /root/.config/opencode
@@ -170,7 +182,7 @@ services:
       target: /root/.local/share/opencode
       type: volume
     - read_only: true
-      source: /var/lib/olympus/store/sha256-083c333b156cc396e9ae274bce1409cb85be385500369c014787eae90acae98f/files/root/.config/opencode/opencode.json
+      source: /var/lib/olympus/store/sha256-e6a6539caf76a431351fb5c0bd5710207a12cd25a38921d2d23e77c950f1fed7/files/root/.config/opencode/opencode.json
       target: /olympus-init/0
       type: bind
 volumes:

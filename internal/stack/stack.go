@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Haze-dev1/Olympus/internal/schema"
@@ -57,10 +59,54 @@ func (s Stack) Tools() map[string]Tool {
 	return out
 }
 
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var (
+	namePattern           = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
+	envName               = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	userPattern           = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9._-]{0,31}$`)
+	imageTagPattern       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	hostLabelPattern      = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	allDigitsPattern      = regexp.MustCompile(`^[0-9]+$`)
+	zonePattern           = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	telegramUserIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+)
 
+// ValidName reports whether s is a valid Olympus tool or recipe identifier.
 func ValidName(s string) bool { return namePattern.MatchString(s) }
+
+// ValidHost reports whether s is a valid IP literal or RFC 1123 hostname
+// without ports, brackets, whitespace, control characters, or leading dashes.
+func ValidHost(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	if addr, err := netip.ParseAddr(s); err == nil {
+		if z := addr.Zone(); z != "" && !zonePattern.MatchString(z) {
+			return false
+		}
+		return true
+	}
+	h := strings.TrimSuffix(s, ".")
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	var last string
+	for label := range strings.SplitSeq(h, ".") {
+		if len(label) == 0 || len(label) > 63 || !hostLabelPattern.MatchString(label) {
+			return false
+		}
+		last = label
+	}
+	return !allDigitsPattern.MatchString(last)
+}
+
+// ValidUser reports whether s is a safe POSIX SSH username.
+func ValidUser(s string) bool { return userPattern.MatchString(s) }
+
+// ValidImageTag reports whether s matches the OCI/Docker tag grammar.
+func ValidImageTag(s string) bool { return imageTagPattern.MatchString(s) }
+
+// ValidTelegramUserID reports whether s is a positive numeric Telegram user ID.
+func ValidTelegramUserID(s string) bool { return telegramUserIDPattern.MatchString(s) }
 
 func Load(file string) (*Stack, *schema.Document) {
 	b, err := ReadLimited(file)
@@ -98,6 +144,9 @@ func Parse(file string, b []byte) (*Stack, *schema.Document) {
 			if _, exists := s.Agents[name]; group == "apps" && exists {
 				d.Add(p, "tool name is already used under agents")
 			}
+			if t.ImageTag != "" && !ValidImageTag(t.ImageTag) {
+				d.Add(p+"/image_tag", "image_tag must match ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+			}
 			for i, m := range t.MCPs {
 				if _, ok := s.MCPs[m]; !ok {
 					d.Add(fmt.Sprintf("%s/mcps/%d", p, i), "MCP reference is not defined under mcps")
@@ -109,8 +158,16 @@ func Parse(file string, b []byte) (*Stack, *schema.Document) {
 				}
 			}
 			for _, key := range schema.Keys(t.Channels) {
+				chPath := schema.Child(p+"/channels", key)
 				if !fullReference(t.Channels[key].Token) {
-					d.Add(schema.Child(p+"/channels", key)+"/token", "channel token must be a single ${NAME} reference")
+					d.Add(chPath+"/token", "channel token must be a single ${NAME} reference")
+				}
+				if key == "telegram" {
+					for i, id := range t.Channels[key].Allow {
+						if !ValidTelegramUserID(id) {
+							d.Add(fmt.Sprintf("%s/allow/%d", chPath, i), "telegram allow entry must be a numeric user ID")
+						}
+					}
 				}
 			}
 			if skills, ok := t.Skills.([]any); ok {
@@ -155,6 +212,12 @@ func Parse(file string, b []byte) (*Stack, *schema.Document) {
 		if m.Command != "" && m.Transport != "" {
 			d.Add(p, "stdio MCP cannot have transport")
 		}
+	}
+	if !ValidHost(s.Server.Host) {
+		d.Add("/server/host", "expected a valid hostname or IP address")
+	}
+	if s.Server.User != "" && !ValidUser(s.Server.User) {
+		d.Add("/server/user", "expected a valid SSH username")
 	}
 	if s.Server.ConfirmTimeout != "" {
 		dur, err := time.ParseDuration(s.Server.ConfirmTimeout)

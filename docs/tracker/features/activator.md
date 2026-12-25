@@ -4,6 +4,14 @@
 - **Milestone:** M1
 - **Plan:** [plans/v1.md](../../plans/v1.md)
 
+## Issue #89 · Hardening init, GC, secret rollback, and recreate · 2026-12-25
+
+- `<tool>-init` now writes all managed configs, copied skills, and the skill ledger atomically via `atomic_copy` (sibling `.olympus-tmp-<base>` + `mv -f`, symlink-checked via `check_path`, rejecting directory targets and cleaning up temp files on failure).
+- `GC` now unlinks retired `generations/<n>` symlinks before deleting store entries, tolerates up to 15 minutes of backward clock skew in `recent()`, and prunes unreferenced removed-tool secret directories under `secrets/<tool>/`, old logs under `log/` (>30 days or beyond newest 50, preserving the active log and recent logs), and unused `olympus/<tool>:sha256-<12hex>` built images via `Compose.PruneImages` (strictly honoring A11).
+- `generation.Tool` records deterministic `secret_envs` in `manifest.json`; `compatibleSecrets` refuses rollback across changed or swapped secret environment mappings while preserving backwards compatibility with older manifests lacking `secret_envs`. `installSecrets` and `load` validate `secret_envs` at the trust boundary. `Compose.Recreate` passes `--remove-orphans`.
+- Recorded in [ADR 0066](../../ADR.md#0066-harden-init-writes-gc-lifecycle-secret-mappings-preflight-and-recipe-defaults).
+- Offline verification on macOS after rebase onto `origin/development`: `go build`, `go vet ./...`, `go vet -tags lab ./...`, `gofmt -l .` (empty), `python3 scripts/check-links.py`, `python3 -m json.tool docs/tracker/progress.json`, `go test ./...`, and `go test -race -short ./...` all pass across every package. `golangci-lint` (not installed on Mac) and QEMU lab verification are deferred to CI and the coordinator's Omarchy lab pass.
+
 ## Issue #83 · Activation crash windows · 2026-12-24
 
 - Failed `publish` removes its numbered link when `current` cannot be updated. Recovery removes all generation links newer than the journal base before closing the transaction.

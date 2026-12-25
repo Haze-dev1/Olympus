@@ -1,6 +1,10 @@
 package remote
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,5 +108,101 @@ func TestDockerInstallSteps(t *testing.T) {
 func TestDockerInstallStepsUnknownOS(t *testing.T) {
 	if steps := DockerInstallSteps(OS{ID: "centos", VersionID: "9"}, "amd64"); steps != nil {
 		t.Errorf("DockerInstallSteps(centos) = %v, want nil", steps)
+	}
+}
+
+func TestDockerInstallStepsVerifiesGPGFingerprint(t *testing.T) {
+	steps := DockerInstallSteps(OS{ID: "debian", VersionID: "12"}, "amd64")
+	var downloadIdx, verifyIdx, publishIdx, gnupgIdx = -1, -1, -1, -1
+	var verifyArgs []string
+	for i, step := range steps {
+		if slices.Contains(step.Args, "gnupg") {
+			gnupgIdx = i
+		}
+		if len(step.Args) > 0 && step.Args[0] == "curl" && slices.Contains(step.Args, "/etc/apt/keyrings/docker.asc.tmp") {
+			downloadIdx = i
+		}
+		if len(step.Args) >= 6 && step.Args[0] == "sh" && step.Args[5] == DockerGPGFingerprint {
+			verifyIdx = i
+			verifyArgs = step.Args
+		}
+		if len(step.Args) == 4 && step.Args[0] == "mv" && step.Args[2] == "/etc/apt/keyrings/docker.asc.tmp" && step.Args[3] == "/etc/apt/keyrings/docker.asc" {
+			publishIdx = i
+		}
+	}
+	if gnupgIdx < 0 || downloadIdx < 0 || verifyIdx < 0 || publishIdx < 0 {
+		t.Fatalf("missing expected GPG steps: gnupg=%d download=%d verify=%d publish=%d", gnupgIdx, downloadIdx, verifyIdx, publishIdx)
+	}
+	if !(gnupgIdx < downloadIdx && downloadIdx < verifyIdx && verifyIdx < publishIdx) {
+		t.Fatalf("unexpected step order: gnupg=%d download=%d verify=%d publish=%d", gnupgIdx, downloadIdx, verifyIdx, publishIdx)
+	}
+
+	cases := []struct {
+		name      string
+		gpgScript string
+		wantErr   bool
+	}{
+		{
+			name: "valid docker key with subkey",
+			gpgScript: "#!/bin/sh\nprintf '%s\\n' " +
+				"'pub:-:4096:1:7EA0A9C3F273FCD8:1487792089:::-:::scESC::::::23::0:' " +
+				"'fpr:::::::::" + DockerGPGFingerprint + ":' " +
+				"'uid:-::::1487792089::::Docker Release (CE deb) <docker@docker.com>::::::::::0:' " +
+				"'sub:-:4096:1:0000000000000000:1487792089::::::e::::::23:' " +
+				"'fpr:::::::::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:'\n",
+			wantErr: false,
+		},
+		{
+			name: "wrong primary key fingerprint",
+			gpgScript: "#!/bin/sh\nprintf '%s\\n' " +
+				"'pub:-:4096:1:0000000000000000:1487792089:::-:::scESC::::::23::0:' " +
+				"'fpr:::::::::DEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF:'\n",
+			wantErr: true,
+		},
+		{
+			name: "docker key bundled with rogue second primary key",
+			gpgScript: "#!/bin/sh\nprintf '%s\\n' " +
+				"'pub:-:4096:1:7EA0A9C3F273FCD8:1487792089:::-:::scESC::::::23::0:' " +
+				"'fpr:::::::::" + DockerGPGFingerprint + ":' " +
+				"'pub:-:4096:1:1111111111111111:1487792089:::-:::scESC::::::23::0:' " +
+				"'fpr:::::::::DEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF:'\n",
+			wantErr: true,
+		},
+		{
+			name:      "gpg exits non-zero on corrupt key",
+			gpgScript: "#!/bin/sh\nexit 2\n",
+			wantErr:   true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fakeBin := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(fakeBin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(fakeBin, "gpg"), []byte(tc.gpgScript), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			tmpKey := filepath.Join(dir, "docker.asc.tmp")
+			if err := os.WriteFile(tmpKey, []byte("key-bytes"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := slices.Clone(verifyArgs)
+			args[4] = tmpKey
+			cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+			cmd.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("verify err = %v (wantErr %v), out = %s", err, tc.wantErr, out)
+			}
+			_, statErr := os.Stat(tmpKey)
+			if tc.wantErr && !os.IsNotExist(statErr) {
+				t.Fatalf("failed verification left unverified temp key on disk")
+			}
+			if !tc.wantErr && statErr != nil {
+				t.Fatalf("successful verification removed temp key: %v", statErr)
+			}
+		})
 	}
 }

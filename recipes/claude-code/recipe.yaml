@@ -10,6 +10,8 @@ env:
   # (docs/en/devcontainer). The package version is pinned in the Dockerfile.
   DISABLE_AUTOUPDATER: "1"
 command: [sleep, infinity]
+runtime:
+  no_new_privileges: true
 build:
   src: Dockerfile
   dst: /root/.olympus-build/Dockerfile
