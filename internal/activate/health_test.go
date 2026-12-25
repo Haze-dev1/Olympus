@@ -96,7 +96,7 @@ func TestToolStatusProbesConcurrently(t *testing.T) {
 	bin := t.TempDir()
 	rows := `{"Service":"d","State":"running","Image":"i"}
 {"Service":"b","State":"running","Image":"i"}
-{"Service":"a","State":"running","Image":"i"}
+{"Service":"a","State":"running","Image":"i","RunningFor":"6 seconds ago"}
 {"Service":"c","State":"exited","Image":"i"}
 {"Service":"e","State":"running","Image":"i"}
 `
@@ -136,6 +136,9 @@ func TestToolStatusProbesConcurrently(t *testing.T) {
 	}
 	if got, want := strings.Join(summary, " "), "a=healthy b=unhealthy c=none d=healthy e=none"; got != want {
 		t.Errorf("status is %q, want %q", got, want)
+	}
+	if got[0].Uptime != "6 seconds" {
+		t.Errorf("got uptime %q, want %q", got[0].Uptime, "6 seconds")
 	}
 	if source.loads != 1 {
 		t.Errorf("loaded health checks %d times, want 1", source.loads)

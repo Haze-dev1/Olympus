@@ -61,6 +61,16 @@ const (
 	StatusRollbackFailed = "rollback_failed"
 )
 
+// Step values recorded in state.json while an activation or rollback runs.
+const (
+	StepPulling     = "pulling"
+	StepBuilding    = "building"
+	StepStarting    = "starting"
+	StepHealth      = "health-checking"
+	StepPostInstall = "post-install"
+	StepConfirm     = StatusAwaiting
+)
+
 // Clock is the activator's view of time, so tests never wait.
 type Clock interface {
 	Now() time.Time
@@ -141,11 +151,14 @@ type State struct {
 	Version  int       `json:"version"`
 	ID       string    `json:"id"`
 	Status   string    `json:"status"`
+	Step     string    `json:"step,omitempty"`
 	Nonce    string    `json:"nonce,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
 	// Base is the generation number that was current when the change began.
 	// A different current number means the change was committed.
 	Base int `json:"base,omitempty"`
+	// Generation is the published generation number once StatusConfirmed is written.
+	Generation int `json:"generation,omitempty"`
 	// Journal marks a state written by an activator that records Base. An
 	// older unfinished state is never taken as committed.
 	Journal bool `json:"journal,omitempty"`
@@ -345,7 +358,16 @@ func (a *Activator) begin(id string) error {
 	if !ok {
 		n = 0
 	}
-	return a.writeState(State{Request: a.Request, Version: 1, ID: id, Status: StatusActivating, Base: n, Journal: true})
+	return a.writeState(State{Request: a.Request, Version: 1, ID: id, Status: StatusActivating, Step: "starting", Base: n, Journal: true})
+}
+
+func (a *Activator) setStep(id, step string) {
+	state, err := a.readState()
+	if err != nil || state.Status != StatusActivating || state.ID != id {
+		return
+	}
+	state.Step = step
+	_ = a.writeState(state)
 }
 
 // Activate brings the generation up and, if it stays healthy, waits for
@@ -424,6 +446,7 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err := a.startWithSecrets(ctx, t, changed); err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
+	a.setStep(t.id, StepPostInstall)
 	if err := a.postInstall(ctx, t); err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
@@ -439,7 +462,7 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
-	state := State{Journal: true, Base: base, Request: a.Request, Version: 1, ID: t.id, Status: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
+	state := State{Journal: true, Base: base, Request: a.Request, Version: 1, ID: t.id, Status: StatusAwaiting, Step: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
 	if err := a.writeState(state); err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
@@ -454,7 +477,7 @@ func (a *Activator) Activate(ctx context.Context, id string) error {
 	if err != nil {
 		return a.revertOrDown(ctx, t, err, bk)
 	}
-	a.finish(t.id, StatusConfirmed)
+	a.finishGeneration(t.id, StatusConfirmed, n)
 	a.discardSecrets(bk)
 	a.logf("generation %s is live as generations/%d", t.id, n)
 	return nil
@@ -554,7 +577,7 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if err != nil {
 		return a.revertOrDown(ctx, prev, err, nil)
 	}
-	state := State{Journal: true, Base: n, Request: a.Request, Version: 1, ID: prev.id, Status: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
+	state := State{Journal: true, Base: n, Request: a.Request, Version: 1, ID: prev.id, Status: StatusAwaiting, Step: StatusAwaiting, Nonce: nonce, Deadline: a.clock().Now().Add(a.confirmTimeout())}
 	if err := a.writeState(state); err != nil {
 		return a.revertOrDown(ctx, prev, err, nil)
 	}
@@ -568,7 +591,7 @@ func (a *Activator) Rollback(ctx context.Context) error {
 	if err := a.pointCurrent(pn); err != nil {
 		return a.revertOrDown(ctx, prev, err, nil)
 	}
-	a.finish(prev.id, StatusConfirmed)
+	a.finishGeneration(prev.id, StatusConfirmed, pn)
 	a.logf("generation %s is live as generations/%d", prev.id, pn)
 	return nil
 }
@@ -603,12 +626,15 @@ func (a *Activator) start(ctx context.Context, t target) error {
 }
 func (a *Activator) startWithSecrets(ctx context.Context, t target, changed []string) error {
 	file := t.composeFile()
+	a.setStep(t.id, StepPulling)
 	if err := a.Runner.Pull(ctx, file); err != nil {
 		return fmt.Errorf("pull images for %s: %w", t.id, diskFull(err))
 	}
+	a.setStep(t.id, StepBuilding)
 	if err := a.Runner.Build(ctx, file); err != nil {
 		return fmt.Errorf("build images for %s: %w", t.id, diskFull(err))
 	}
+	a.setStep(t.id, StepStarting)
 	if len(changed) > 0 {
 		a.logf("recreating %s for changed secrets", strings.Join(changed, ", "))
 		if err := a.Runner.Recreate(ctx, file, changed); err != nil {
@@ -618,6 +644,7 @@ func (a *Activator) startWithSecrets(ctx context.Context, t target, changed []st
 	if err := a.Runner.Up(ctx, file); err != nil {
 		return fmt.Errorf("start %s: %w", t.id, err)
 	}
+	a.setStep(t.id, StepHealth)
 	return a.healthy(ctx, t)
 }
 
@@ -1435,7 +1462,11 @@ type toolSecret struct {
 
 // finish records the end of an activation in state.json.
 func (a *Activator) finish(id, status string) {
-	if err := a.writeState(State{Request: a.Request, Version: 1, ID: id, Status: status}); err != nil {
+	a.finishGeneration(id, status, 0)
+}
+
+func (a *Activator) finishGeneration(id, status string, generation int) {
+	if err := a.writeState(State{Request: a.Request, Version: 1, ID: id, Status: status, Generation: generation}); err != nil {
 		a.logf("recording status %s failed: %v", status, err)
 	}
 }

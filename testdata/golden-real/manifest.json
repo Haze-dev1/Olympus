@@ -1,7 +1,7 @@
 {
-  "id": "sha256-3fa37ff6762fe73f1b131ec3a9ed8b690a6fc988d630381128f120cd5f38d760",
+  "id": "sha256-dc2bc8a68600b2056037acff9f44204ae27877427c8a0f125cb3d547c41896e2",
   "inputs": {
-    "recipes": "sha256-d4566c227871c6b1e6158091b9a6d72bbc13467625c5b3688da8bf0d4c012a1e"
+    "recipes": "sha256-75afc116b4a4ba44304ac8672caeed00d63328e332063c7d658574db963292e4"
   },
   "olym": "0.1.0-dev",
   "tools": {
@@ -61,10 +61,10 @@
     },
     "opencode": {
       "files": {
-        "/root/.config/opencode/opencode.json": "sha256-9765633802f5a3692220f9d994f73c87edee3ba4965559ee1de1b0f9cdcf536a",
+        "/root/.config/opencode/opencode.json": "sha256-6ec0e78571540480ba03efb34f9b04a7ed28efcf5bedbf1d3e65976e7d3c5e1a",
         "/root/.config/opencode/skill/deploy-checklist/SKILL.md": "sha256-c12cd3442525cb7a773436b6c185a81622b3cdfc1b0aa5da6ab49c5e3ffc11b0"
       },
-      "hash": "sha256-e6a6539caf76a431351fb5c0bd5710207a12cd25a38921d2d23e77c950f1fed7",
+      "hash": "sha256-6546213990f8fc42d7618e78d76e4207694565b19290ecae0860fd03a7ee9258",
       "health": {
         "http": {
           "path": "/global/health",

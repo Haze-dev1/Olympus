@@ -64,10 +64,11 @@ type PreflightRequest struct {
 // PreflightReport holds the measured server values and the warnings the plan
 // prints. A nil error with warnings means the user must confirm before apply.
 type PreflightReport struct {
-	Arch      string
-	RAMBytes  uint64
-	DiskBytes uint64
-	Warnings  []string
+	Arch          string
+	RAMBytes      uint64
+	DiskBytes     uint64
+	DockerMissing bool
+	Warnings      []string
 }
 
 // PreflightError lists every failed check, so one run reports all of them.
@@ -188,6 +189,10 @@ func (c *Client) Preflight(ctx context.Context, req PreflightRequest) (Preflight
 				}
 			}
 		}
+	}
+
+	if _, err := c.run(ctx, []string{"docker", "compose", "version"}, nil); err != nil {
+		report.DockerMissing = true
 	}
 
 	if len(problems) > 0 {

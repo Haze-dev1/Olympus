@@ -100,8 +100,13 @@ func Load(s *stack.Stack, root, stackDir string) (Inputs, []schema.Diagnostic) {
 			continue
 		}
 		r, d := recipe.Load(root, t.Recipe)
-		errors = append(errors, d.Errors...)
 		if len(d.Errors) > 0 {
+			for _, diag := range d.Errors {
+				if strings.HasPrefix(diag.Message, "recipe ") {
+					diag.File = name
+				}
+				errors = append(errors, diag)
+			}
 			continue
 		}
 		in.Recipes[t.Recipe] = r
@@ -257,15 +262,19 @@ func Build(in Inputs) (*generation.Generation, error) {
 			compose.Volumes[source] = map[string]string{"name": "olympus_" + name + "_" + volume}
 			service.Volumes = append(service.Volumes, Mount{Type: "volume", Source: source, Target: r.Volumes[volume]})
 		}
+		effectiveSecrets, err := EffectiveSecrets(name, entry, r)
+		if err != nil {
+			return nil, err
+		}
 		secretNames := []string{}
 		secretEnvs := map[string]string{}
 		runtimeVars := map[string]string{}
-		for _, secret := range schema.Keys(entry.Secrets) {
+		for _, secret := range schema.Keys(effectiveSecrets) {
 			decl, ok := r.Secrets[secret]
 			if !ok {
-				return nil, fmt.Errorf("%s: secret is not declared by recipe", name)
+				return nil, fmt.Errorf("%s: secret %q is not declared by recipe %q", name, secret, entry.Recipe)
 			}
-			vars := schema.Variables(entry.Secrets[secret])
+			vars := schema.Variables(effectiveSecrets[secret])
 			if len(vars) != 1 {
 				return nil, fmt.Errorf("%s: invalid secret reference", name)
 			}
@@ -291,13 +300,14 @@ func Build(in Inputs) (*generation.Generation, error) {
 			if !ok {
 				return nil, fmt.Errorf("%s: undefined MCP reference", name)
 			}
-			m.Env, err = runtimeReferences(m.Env, runtimeVars)
+			var missingKey, missingVar string
+			m.Env, missingKey, missingVar, err = runtimeReferences(m.Env, runtimeVars)
 			if err != nil {
-				return nil, fmt.Errorf("%s: MCP secret lacks a declared environment mapping", name)
+				return nil, mcpSecretError(name, mcpName, missingKey, missingVar, r)
 			}
-			m.Headers, err = runtimeReferences(m.Headers, runtimeVars)
+			m.Headers, missingKey, missingVar, err = runtimeReferences(m.Headers, runtimeVars)
 			if err != nil {
-				return nil, fmt.Errorf("%s: MCP secret lacks a declared environment mapping", name)
+				return nil, mcpSecretError(name, mcpName, missingKey, missingVar, r)
 			}
 			b, err := encode.Canonical(m)
 			if err != nil {
@@ -417,7 +427,7 @@ func Build(in Inputs) (*generation.Generation, error) {
 			if secretName == "" {
 				return nil, fmt.Errorf("%s: channel token environment variable is not a declared secret", name)
 			}
-			provided, ok := entry.Secrets[secretName]
+			provided, ok := effectiveSecrets[secretName]
 			if !ok {
 				return nil, fmt.Errorf("%s: channel token secret %q is not provided by the stack", name, secretName)
 			}
@@ -708,20 +718,71 @@ func escapeInterpolation(v any) any {
 	return v
 }
 
-func runtimeReferences(values map[string]string, names map[string]string) (map[string]string, error) {
+// EffectiveSecrets returns the tool's declared secrets merged with channel
+// token references whose recipe secret was not repeated under secrets (A5).
+func EffectiveSecrets(name string, entry stack.Tool, r *recipe.Recipe) (map[string]string, error) {
+	out := maps.Clone(entry.Secrets)
+	if out == nil {
+		out = map[string]string{}
+	}
+	if r == nil {
+		return out, nil
+	}
+	for _, channel := range schema.Keys(entry.Channels) {
+		support, ok := r.Supports.Channels[channel]
+		if !ok {
+			continue
+		}
+		tokenEnv := support.Env["token"]
+		secretName := ""
+		for _, sn := range schema.Keys(r.Secrets) {
+			if r.Secrets[sn].Env == tokenEnv {
+				secretName = sn
+			}
+		}
+		if secretName == "" {
+			continue
+		}
+		c := entry.Channels[channel]
+		if existing, ok := out[secretName]; ok {
+			ev, cv := schema.Variables(existing), schema.Variables(c.Token)
+			if len(ev) == 1 && len(cv) == 1 && ev[0] != cv[0] {
+				return nil, fmt.Errorf("%s: channel token does not match secret %q", name, secretName)
+			}
+			continue
+		}
+		out[secretName] = c.Token
+	}
+	return out, nil
+}
+
+func mcpSecretError(toolName, mcpName, key, varName string, r *recipe.Recipe) error {
+	for _, sn := range schema.Keys(r.Secrets) {
+		if r.Secrets[sn].Env == key {
+			return fmt.Errorf("%s: MCP %q needs ${%s} for %s; add \"%s: ${%s}\" under %s.secrets", toolName, mcpName, varName, key, sn, varName, toolName)
+		}
+	}
+	avail := schema.Keys(r.Secrets)
+	if len(avail) > 0 {
+		return fmt.Errorf("%s: MCP %q references ${%s} (in %s), which is not mapped under %s.secrets (recipe secrets: %s)", toolName, mcpName, varName, key, toolName, strings.Join(avail, ", "))
+	}
+	return fmt.Errorf("%s: MCP %q references ${%s}, but recipe %q declares no secrets", toolName, mcpName, varName, r.Name)
+}
+
+func runtimeReferences(values map[string]string, names map[string]string) (map[string]string, string, string, error) {
 	out := map[string]string{}
 	for _, key := range schema.Keys(values) {
 		var replacements []string
 		for _, name := range schema.Variables(values[key]) {
 			env, ok := names[name]
 			if !ok {
-				return nil, fmt.Errorf("undeclared runtime secret")
+				return nil, key, name, fmt.Errorf("undeclared runtime secret")
 			}
 			replacements = append(replacements, "${"+name+"}", "${"+env+"}")
 		}
 		out[key] = strings.NewReplacer(replacements...).Replace(values[key])
 	}
-	return out, nil
+	return out, "", "", nil
 }
 
 // translateMCP rewrites the generic stack MCP entry into the tool's own config

@@ -82,13 +82,19 @@ agents:
     mcps: [github]
     secrets:
       model-key: ${ANTHROPIC_KEY}
+      github-token: ${GH_TOKEN}
 ```
 
-Reference all secrets with `${VARIABLE}`. Store secret values in a `.env` file beside `stack.yaml` and never commit it (Olympus reads stack secret values only from this `.env` file, not from the process environment):
+`npx` stdio MCP servers run in recipes whose images include Node (such as Hermes, Codex, Claude Code and pi); OpenCode's image has no `npx`, so give it remote HTTP or SSE MCP servers (`url:`) instead.
+
+Reference all secrets with `${VARIABLE}`. Store secret values in a mode `0600` `.env` file beside `stack.yaml` and never commit it (Olympus reads stack secret values only from this `.env` file, not from the process environment):
 
 ```sh
-echo "GH_TOKEN=ghp_your_secret_token" > .env
-echo "ANTHROPIC_KEY=sk-ant-your_secret_key" >> .env
+cat > .env <<'EOF'
+GH_TOKEN=ghp_your_secret_token
+ANTHROPIC_KEY=sk-ant-your_secret_key
+EOF
+chmod 600 .env
 ```
 
 ### 3. Deploy: Check &rarr; Plan &rarr; Apply
@@ -109,6 +115,14 @@ Deploy the generation to your server under health-checked, rollback-protected su
 
 ```sh
 olym apply
+```
+
+### 4. Connect and inspect
+
+After `olym apply`, Olympus prints the deployed status table along with copyable SSH tunnel commands for loopback web UIs (such as OpenCode on `127.0.0.1:4096`) and `docker compose` commands to stream logs or open a shell inside any tool container. Re-check health and endpoints any time with:
+
+```sh
+olym status
 ```
 
 See [docs/usage/commands.md](docs/usage/commands.md) for all command options and [docs/usage/stack-reference.md](docs/usage/stack-reference.md) for the complete configuration reference. A comprehensive sample is available in [examples/full-stack/stack.yaml](examples/full-stack/stack.yaml).

@@ -2,22 +2,22 @@
 
 The Olympus command-line interface is `olym`.
 
-Run `olym --help`, `olym -h` or `olym help` for the command list and first-run steps. Run `olym <command> --help` or `olym help <command>` for that command's options and defaults. Run `olym version` to print the CLI version. Help and `version` exit successfully without loading a stack or contacting a server. Running `olym` without arguments prints root help and exits 1.
+Run `olym --help`, `olym -h` or `olym help` for the command list and first-run steps. Run `olym <command> --help` or `olym help <command>` for that command's options and defaults. Run `olym version`, `olym --version` or `olym -v` to print the CLI version. Help and `version` exit successfully without loading a stack or contacting a server. Running `olym` without arguments prints root help and exits 1.
 
 Create `stack.yaml` and an adjacent `.env` containing the variables it references, then run `olym check`, `olym plan` and `olym apply`. The first check may fetch the recipe catalog and image pins to create `stack.lock`.
 
-Options apply only to the commands listed below. Invalid options report the command's help invocation without echoing supplied values. Unexpected positional arguments and negative `-keep` values fail before loading the stack.
+Options apply only to the commands listed below. Invalid options report a safe hint and the command's help invocation without echoing unknown flag names or supplied values. Unexpected positional arguments and negative `-keep` values fail before loading the stack.
 
 - `-f <file>`: path to the stack file (defaults to `stack.yaml`).
 - `-recipes <directory>`: local recipe directory override (defaults to the locked catalog).
 - `-o <directory>`: output build directory for `build` (defaults to `.olympus/build`).
 - `-known-hosts <file>`: custom SSH `known_hosts` file.
 - `-activator <file>`: explicit Linux activator binary for server commands. Release builds verify it against their embedded checksum; a development build without an embedded checksum refuses it unless `-unsafe-dev-activator` is passed.
-- `-unsafe-dev-activator`: development builds only; explicitly allow uploading and running an activator that has no release checksum. Release builds always verify their embedded checksum and this flag changes nothing.
+- `-unsafe-dev-activator`: development builds only; explicitly allow uploading and running an activator that has no release checksum. Release builds always verify their embedded checksum, hide this flag from `--help`, and ignore it.
 - `-out <file>`: `plan` only; save the plan so `apply <file>` can refuse to run if anything changed since.
-- `-yes`: `apply` only; skip the confirmation prompt.
+- `-yes`: `apply`, `rollback` and `destroy`; skip the local confirmation prompt (server confirmation during `apply` and `rollback` remains mandatory).
 - `-keep <n>`: `gc` only; generations to keep (defaults to `server.keep` in the stack, then 5).
-- `-json`: `status` only; print status as JSON.
+- `-json`: `status` and `gc`; print JSON instead of human-readable output.
 - `-delete-data`: `destroy` only; also delete the project's volumes and data.
 - `--detailed-exitcode`: `plan` only; exit 2 when the plan finds changes.
 
@@ -131,9 +131,9 @@ olym apply [plan.json] [-f stack.yaml] [-recipes recipes] [-known-hosts known_ho
 
 ## status
 
-Queries the target server over SSH to report tool state, health, container image, and active generation. If an unconfirmed activation has passed its deadline or no process holds the activation lock, `status` reports the interruption instead of listing potentially misleading tool states. It does not change the server. The next server write that takes the lock (for example, `olym gc`) will revert the transaction if it is still unfinished.
+Queries the target server over SSH to report tool state, health, uptime, bound ports, active generation, and copyable SSH tunnel / inspection commands. While an activation or rollback is actively running, `status` prints the in-progress stage instead of reporting an empty deployment. If an unconfirmed activation has passed its deadline or no process holds the activation lock, `status` reports the interruption instead of listing potentially misleading tool states. It does not change the server. The next server write that takes the lock (for example, `olym gc`) will revert the transaction if it is still unfinished.
 
-`--json` returns an object with a `tools` array (entries include `name`, `state`, `health`, `image`, and `generation`; empty when no tools can be reported), an optional `interrupted_activation` object with `phase` and `message` when an abandoned activation is detected, and an optional `recovery_required` boolean set to `true` whenever an uncommitted activation or rollback journal exists.
+`--json` returns an object with a `tools` array (entries include `name`, `state`, `health`, optional `uptime`, optional `ports`, `image`, and `generation`; empty when no tools can be reported), an optional `in_progress` message while an activation is running, an optional `interrupted_activation` object with `phase` and `message` when an abandoned activation is detected, and an optional `recovery_required` boolean set to `true` whenever an uncommitted activation or rollback journal exists.
 
 ### Usage
 
@@ -153,12 +153,12 @@ olym status [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsaf
 
 ## rollback
 
-Instructs the server activator over SSH to revert the active generation to the previously deployed generation, restoring container configurations under health-checked supervision. Rollback refuses if a tool's secret names differ between the two generations (secret values are not kept); apply the older stack file instead. If store entries of the previous generation are missing on the server, rollback changes nothing and names them; apply the `stack.yaml` and `stack.lock` that produced that generation.
+Prompts for confirmation (unless `-yes` is passed) and instructs the server activator over SSH to revert the active generation to the previously deployed generation, restoring container configurations under health-checked supervision. Secret values are not versioned per generation; current secrets remain active (update `.env` and run `olym apply` to revert rotated secrets). Rollback refuses if a tool's secret names or environment mappings differ between the two generations; apply the older stack file instead. If store entries of the previous generation are missing on the server, rollback changes nothing and names them; apply the `stack.yaml` and `stack.lock` that produced that generation.
 
 ### Usage
 
 ```sh
-olym rollback [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-dev-activator]
+olym rollback [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-dev-activator] [-yes]
 ```
 
 ### Flags
@@ -167,17 +167,18 @@ olym rollback [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-uns
 - `-known-hosts`: path to custom SSH `known_hosts` file
 - `-activator`: explicit Linux activator binary
 - `-unsafe-dev-activator`: allows an unsigned development activator
+- `-yes`: skip the confirmation prompt
 
 ---
 
 ## gc
 
-Executes garbage collection on the target server over SSH. Cleans up older inactive generations and unreferenced store files from `/var/lib/olympus/store/` while retaining active and recent generations.
+Executes garbage collection on the target server over SSH. Cleans up older inactive generations, unreferenced store entries, removed-tool secret directories, old logs, and unused Olympus-built images while retaining active and recent generations. Prints a plain-language summary by default, or JSON with `-json`.
 
 ### Usage
 
 ```sh
-olym gc [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-dev-activator] [-keep n]
+olym gc [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-dev-activator] [-keep n] [-json]
 ```
 
 ### Flags
@@ -187,17 +188,18 @@ olym gc [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-de
 - `-activator`: explicit Linux activator binary
 - `-unsafe-dev-activator`: allows an unsigned development activator
 - `-keep`: generations to keep (defaults to `server.keep`, then 5)
+- `-json`: print GC summary as JSON
 
 ---
 
 ## destroy
 
-Tears down the deployed Olympus Compose project and stops all containers on the target server over SSH. Asks for confirmation before removing containers. The prompt states whether project volumes and server data will be kept or permanently deleted. When data is kept, the output lists the names of the kept volumes.
+Tears down the deployed Olympus Compose project and stops all containers on the target server over SSH. Asks for confirmation (unless `-yes` is passed) before removing containers. The prompt states whether project volumes and server data will be kept or permanently deleted. When data is kept, the output lists the names of the kept volumes; when `--delete-data` is used, pulled Docker images remain in the host's Docker cache.
 
 ### Usage
 
 ```sh
-olym destroy [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-dev-activator] [-delete-data]
+olym destroy [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsafe-dev-activator] [-delete-data] [-yes]
 ```
 
 ### Flags
@@ -207,3 +209,4 @@ olym destroy [-f stack.yaml] [-known-hosts known_hosts] [-activator file] [-unsa
 - `-activator`: explicit Linux activator binary
 - `-unsafe-dev-activator`: allows an unsigned development activator
 - `-delete-data`: also delete the project's volumes and data
+- `-yes`: skip the confirmation prompt

@@ -48,7 +48,14 @@ the version-specific claims below were re-checked against the pinned source on
   loopback-only port; the lab run below reached `/global/health` without it.
   Add it if the port is ever made public (A4).
 - Secrets are delivered as environment variables and referenced as `{env:VAR}`;
-  no secret value is written into the config file (A1).
+  no secret value is written into the config file (A1). The template includes
+  `"$schema": "https://opencode.ai/config.json"` because OpenCode `v1.0.196`
+  otherwise rewrites `opencode.json` on first request to insert `$schema` and
+  persists expanded `{env:VAR}` values into the volume file (observed in a
+  live Ubuntu 24.04 VM walkthrough on 2026-12-25).
+- **MCP runtime binaries:** The OpenCode image does not include `npx`; use
+  remote HTTP/SSE MCPs or binaries present in the container rather than `npx`
+  for OpenCode stdio MCPs.
 
 ## UNVERIFIED
 

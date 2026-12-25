@@ -72,6 +72,7 @@ New ADRs go at the end, take the next number and follow the [template](#template
 | [0064](#0064-expose-pending-activation-recovery-to-status-and-apply) | Expose pending activation recovery to status and apply | Accepted |
 | [0065](#0065-treat-api-key-secrets-as-the-provider-login) | Treat API key secrets as the provider login | Accepted |
 | [0066](#0066-harden-init-writes-gc-lifecycle-secret-mappings-preflight-and-recipe-defaults) | Harden init writes, GC lifecycle, secret mappings, preflight, and recipe defaults | Accepted, amends 0036, 0044, 0045 and 0063 |
+| [0067](#0067-stream-deploy-progress-surface-operational-status-auto-wire-channel-token-secrets-and-unify-cli-ergonomics) | Stream deploy progress, surface operational status, auto-wire channel token secrets, and unify CLI ergonomics | Accepted, amends 0039, 0062 and 0064 |
 
 ## 0001. Record architecture decisions as ADRs in this repo
 
@@ -2030,6 +2031,40 @@ Pre-release auditing (issue #89) surfaced operational and security gaps across g
 
 - **Verify Docker's GPG key by raw file SHA-256 only:** brittle if upstream re-exports armor metadata or extends subkey expiry on the same signing key, whereas verifying the single primary PGP fingerprint via `gpg --show-keys --with-colons` pins the signing key identity and rejects bundled rogue keys.
 - **Allow arbitrary negative ages in `GC.recent()`:** would make a far-future mtime uncollectible forever; bounding backward skew to 15 minutes protects against real NTP steps while keeping collection bounded.
+
+## 0067. Stream deploy progress, surface operational status, auto-wire channel token secrets, and unify CLI ergonomics
+
+- **Status:** Accepted, amends [0039](#0039-configure-hermes-channels-as-environment-variables), [0062](#0062-validate-cli-options-per-command) and [0064](#0064-expose-pending-activation-recovery-to-status-and-apply)
+- **Date:** 2026-12-25
+
+### Context
+
+A three-member UX Council (Claude, Codex, and Gemini Neon) walked through the full first-time deployment lifecycle on fresh Ubuntu 24.04 QEMU/KVM VMs and independently surfaced the same structural gaps:
+
+- First `olym apply` on a bare server gave up to four minutes of silence with no stage feedback, and `olym status` in a second terminal reported `No tools deployed.` while Docker was building.
+- `olym apply` and `olym status` stopped short of an operational handoff: no uptime, no bound ports, no copyable SSH tunnel command for loopback web UIs (such as OpenCode on `127.0.0.1:4096`), and no `docker compose` logs/shell commands.
+- `olym gc` printed raw Go JSON to stdout; `rollback` ran without confirmation and did not report the restored generation number or clarify that secret values are not versioned per generation; `destroy` and `rollback` rejected `--yes`; `olym --version`/`-v` failed; invalid flag diagnostics hid even misplaced known Olympus flags; and channel tokens had to be duplicated in both `channels.<name>.token` and `secrets:`.
+- Live testing on `ghcr.io/anomalyco/opencode:1.0.196` caught OpenCode rewriting `/root/.config/opencode/opencode.json` on first request with expanded `{env:VAR}` secret values (mode `0644` inside its volume) when `"$schema"` was absent.
+
+### Decision
+
+- **Activation stage tracking & status fields:** Record optional `step` (`pulling`, `building`, `starting`, `health-checking`, `post-install`, `awaiting-confirm`) and `generation` in `/var/lib/olympus/state.json`. `deploy.Client` reports stage transitions via a `Progress` callback to `stderr` during `apply` and `rollback`, and exposes `LastGeneration()`. `activate.StatusResult` adds optional `in_progress`, and `ToolStatus` adds optional `uptime` and `ports` (parsed from the confirmed generation's `compose.yaml` and `docker compose ps --format json`).
+- **Operational handoff:** `olym status` renders an aligned table (`TOOL`, `STATE`, `HEALTH`, `UPTIME`, `PORTS`, `GEN`) followed by copyable `Connect:` (SSH tunnel or public URL) and `Inspect:` (`logs` and `shell`) commands, while `status --json` preserves the full `image` digest and machine-readable fields. `olym apply` prints the deployed generation number, short ID, elapsed time, and the same status/connect summary. `olym plan` notes when Docker/Compose is missing and enriches `+` tool lines with ports, MCPs, skills, and channels.
+- **Channel token secret auto-wiring:** `eval.EffectiveSecrets` automatically wires `channels.<name>.token` to the recipe's declared channel token secret when omitted from `<tool>.secrets`, keeping A5 scoping intact and rejecting mismatches when both are provided.
+- **Unified CLI ergonomics:** `rollback` prompts for confirmation unless `-yes` is passed, reports the restored generation number, and explicitly notes that secret values are not versioned per generation. `destroy` accepts `-yes`. `gc` prints a plain-language summary by default and keeps raw JSON behind `-json`. `olym --version` and `-v` map to `version`, `version` is listed in root help, signed release builds hide `-unsafe-dev-activator` from `--help`, and `safeFlagError` names misplaced known Olympus flags or invalid/missing registered flag values from a static allowlist without ever echoing arbitrary flag names or values (rule A1).
+- **OpenCode `$schema` guard:** `recipes/opencode/opencode.json.tmpl` includes `"$schema": "https://opencode.ai/config.json"` so OpenCode `v1.0.196` does not rewrite the file with expanded secret values.
+
+### Consequences
+
+- Operators see live progress across catalog fetches, image digest resolution, Docker installation, pulls, builds, health checks, and SSH confirmation, and receive copyable connection and inspection commands right after `apply` and in `status`.
+- Scripts parsing `olym gc` stdout as JSON must pass `-json`, and scripts running `olym rollback` non-interactively must pass `-yes` (matching `apply` and `destroy`).
+- Existing stacks that declare channel tokens in both `channels.<name>.token` and `secrets:` continue to work unchanged as long as both reference the same `${VAR}`.
+- `state.json` and `status --json` remain backwards-compatible via optional `omitempty` fields.
+
+### Alternatives considered
+
+- **Add `olym logs`, `olym exec`, or `olym tunnel` subcommands in v1:** expands the CLI surface and SSH PTY/port-forwarding attack surface beyond v1 scope; printing copyable `ssh` and `docker compose` commands solves the Day-2 handoff immediately with zero new runtime surface.
+- **Version secret values per generation on the server for rollback:** would store historical plaintext secrets on disk long after rotation, expanding secret exposure; documenting and stating clearly on rollback that secret values are not versioned preserves rule A1/A5 while eliminating false confidence.
 
 ## Template
 

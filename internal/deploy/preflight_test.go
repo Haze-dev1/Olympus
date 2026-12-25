@@ -9,24 +9,26 @@ import (
 )
 
 const (
-	cmdOS     = "cat /etc/os-release"
-	cmdUname  = "uname -m"
-	cmdMemory = "cat /proc/meminfo"
-	cmdDisk   = "df -kP /var/lib"
-	cmdPorts  = "ss -ltnp"
-	cmdDocker = "docker ps --filter label=com.docker.compose.project=olympus --format {{.Ports}}"
+	cmdOS      = "cat /etc/os-release"
+	cmdUname   = "uname -m"
+	cmdMemory  = "cat /proc/meminfo"
+	cmdDisk    = "df -kP /var/lib"
+	cmdPorts   = "ss -ltnp"
+	cmdDocker  = "docker ps --filter label=com.docker.compose.project=olympus --format {{.Ports}}"
+	cmdCompose = "docker compose version"
 )
 
 // healthyResponses is a supported server with enough memory and disk and a
 // single unrelated listener on SSH.
 func healthyResponses() map[string]string {
 	return map[string]string{
-		cmdOS:     "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
-		cmdUname:  "x86_64\n",
-		cmdMemory: "MemTotal:        8388608 kB\nMemFree:         4194304 kB\n",
-		cmdDisk:   "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 10000000 4000000 6000000 40% /var\n",
-		cmdPorts:  "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 4096 127.0.0.1:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n",
-		cmdDocker: "",
+		cmdOS:      "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+		cmdUname:   "x86_64\n",
+		cmdMemory:  "MemTotal:        8388608 kB\nMemFree:         4194304 kB\n",
+		cmdDisk:    "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 10000000 4000000 6000000 40% /var\n",
+		cmdPorts:   "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 4096 127.0.0.1:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n",
+		cmdDocker:  "",
+		cmdCompose: "Docker Compose version v2.29.0\n",
 	}
 }
 
@@ -66,10 +68,10 @@ func TestPreflightPassesHealthyServer(t *testing.T) {
 	if report.Arch != "amd64" || report.RAMBytes != 8<<30 || report.DiskBytes != 6_000_000*1024 {
 		t.Fatalf("unexpected report %+v", report)
 	}
-	if len(report.Warnings) != 0 {
-		t.Fatalf("unexpected warnings %v", report.Warnings)
+	if len(report.Warnings) != 0 || report.DockerMissing {
+		t.Fatalf("unexpected warnings %v or DockerMissing=%v", report.Warnings, report.DockerMissing)
 	}
-	want := []string{cmdOS, cmdUname, cmdMemory, cmdDisk, "df -kP /var/lib/docker", "df -kP /var/lib/olympus"}
+	want := []string{cmdOS, cmdUname, cmdMemory, cmdDisk, "df -kP /var/lib/docker", "df -kP /var/lib/olympus", cmdCompose}
 	if len(f.calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", f.calls, want)
 	}
@@ -90,6 +92,17 @@ func TestPreflightRejectsUnsupportedOS(t *testing.T) {
 	}
 	if len(f.calls) != 1 {
 		t.Fatalf("kept probing an unsupported system: %v", f.calls)
+	}
+}
+
+func TestPreflightDetectsMissingDocker(t *testing.T) {
+	f := preflightConn(t, healthyResponses(), map[string]bool{cmdCompose: true})
+	report, err := (&Client{Conn: f}).Preflight(context.Background(), baseRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.DockerMissing {
+		t.Fatal("expected DockerMissing=true when docker compose version fails")
 	}
 }
 

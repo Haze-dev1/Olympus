@@ -2,6 +2,7 @@
 package stack
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -112,7 +113,11 @@ func Load(file string) (*Stack, *schema.Document) {
 	b, err := ReadLimited(file)
 	if err != nil {
 		d := &schema.Document{File: file}
-		d.Add("", "cannot read stack file")
+		if errors.Is(err, os.ErrNotExist) {
+			d.Errors = append(d.Errors, schema.Diagnostic{File: file, Message: "file not found; create " + file + " (see README.md or examples/) or pass -f <file>"})
+		} else {
+			d.Add("", "cannot read stack file")
+		}
 		return nil, d
 	}
 	return Parse(file, b)
@@ -244,14 +249,20 @@ func CheckEnv(d *schema.Document, stackFile string) {
 	for name := range d.References {
 		needed[name] = true
 	}
+	_, statErr := os.Stat(file)
+	missingFile := errors.Is(statErr, os.ErrNotExist)
 	values, line, err := ReadEnv(file, needed)
 	if err != nil {
 		d.Errors = append(d.Errors, schema.Diagnostic{File: file, Line: line, Column: 1, Message: err.Error()})
 	}
 	for _, name := range schema.Keys(d.References) {
 		if _, ok := values[name]; !ok {
+			msg := "missing variable " + name + " in " + file
+			if missingFile {
+				msg = "missing variable " + name + " (" + file + " does not exist; create it with mode 0600)"
+			}
 			for _, p := range d.References[name] {
-				d.Add(p, "missing variable "+name+" in "+file)
+				d.Add(p, msg)
 			}
 		}
 	}

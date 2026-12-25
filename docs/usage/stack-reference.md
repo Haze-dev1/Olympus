@@ -35,6 +35,7 @@ agents:
     skills: all
     secrets:
       model-key: ${ANTHROPIC_KEY}
+      github-token: ${GH_TOKEN}
     channels:
       telegram:
         token: ${TG_TOKEN}
@@ -139,7 +140,7 @@ For tools with channel support (e.g. `telegram`, `discord`):
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `token` | **Yes** | String (`minLength: 1`) | Bot authentication token reference as `${NAME}`. |
+| `token` | **Yes** | String (`minLength: 1`) | Bot authentication token reference as `${NAME}`. Automatically wired to the recipe's declared channel token secret (no need to repeat it under `secrets:`; if repeated, both must reference the same `${NAME}`). |
 | `allow` | **Yes** | Array of unique Strings (`minItems: 1`) | Non-empty allow-list of authorized user identifiers, in the format the bot expects. Telegram matches numeric user IDs only; `@username` entries match nobody and the bot answers no one. Discord accepts numeric user IDs (usernames are resolved at connect time). |
 | `roles` | No | Array of unique Strings (`minLength: 1`) | Optional list of authorized role IDs (e.g. Discord roles). |
 

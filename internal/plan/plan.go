@@ -49,6 +49,7 @@ type FileContents struct {
 // Change describes modifications to a single tool.
 type Change struct {
 	Name, Kind string
+	Detail     string
 	Files      []string
 	FileDiffs  []FileChange
 	Drift      []string
@@ -231,7 +232,11 @@ func (d Diff) Print(out io.Writer) {
 		switch c.Kind {
 		case "+":
 			add++
-			fmt.Fprintf(out, "  + %-16s new tool\n", c.Name)
+			if c.Detail != "" {
+				fmt.Fprintf(out, "  + %-16s new tool (%s)\n", c.Name, c.Detail)
+			} else {
+				fmt.Fprintf(out, "  + %-16s new tool\n", c.Name)
+			}
 		case "-":
 			remove++
 			fmt.Fprintf(out, "  - %-16s removed\n", c.Name)

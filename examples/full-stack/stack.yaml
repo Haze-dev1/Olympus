@@ -32,7 +32,6 @@ agents:
       github-token: ${GH_TOKEN}
   opencode:
     recipe: opencode
-    mcps: [github]
+    # No github MCP here: the OpenCode image has no npx. Use a remote MCP (url:) instead.
     secrets:
       model-key: ${OPENCODE_MODEL_KEY}
-      github-token: ${GH_TOKEN}
