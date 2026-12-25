@@ -536,7 +536,9 @@ templates:
 	if _, _, err := c.Run(ctx, remote.Sudo([]string{"docker", "compose", "-p", "olympus", "-f", "-", "up", "-d", "--no-build", "--pull", "never", "previous-only"}), strings.NewReader(orphanCompose)); err != nil {
 		t.Fatalf("start previous-only fixture: %v", err)
 	}
-	run("destroy", 0, "-activator", binary)
+	if out := run("destroy", 0, "-activator", binary); !strings.Contains(out, "\n  olympus_one_data\n") || strings.Contains(out, "olympus-lab-unrelated") {
+		t.Fatalf("destroy output %q, want only the kept project volumes", out)
+	}
 	if strings.TrimSpace(ids()) != "" {
 		t.Fatal("destroy left project containers")
 	}

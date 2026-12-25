@@ -200,3 +200,23 @@ func TestRecoveryRequired(t *testing.T) {
 		})
 	}
 }
+
+func TestDestroyedMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		data    bool
+		volumes []string
+		want    string
+	}{
+		{"names kept volumes", false, []string{"olympus_one_data", "olympus_two_data"}, "were kept:\n  olympus_one_data\n  olympus_two_data"},
+		{"no volumes", false, []string{}, "there are no project volumes"},
+		{"names unknown", false, nil, "could not be listed"},
+		{"data deleted", true, nil, "including project volumes and server data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := destroyedMessage(tc.data, tc.volumes); !strings.Contains(got, tc.want) {
+				t.Errorf("got %q, want it to contain %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -245,7 +246,7 @@ func TestActivatorMismatchNeverRuns(t *testing.T) {
 	}
 }
 func TestActivateFreshConnectionAndExitCodes(t *testing.T) {
-	for _, code := range []int{0, 1, 3, 4} {
+	for _, code := range []int{0, 1, 3, 4, 7} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			g := testGeneration(t)
 			poll := 0
@@ -285,7 +286,11 @@ func TestActivateFreshConnectionAndExitCodes(t *testing.T) {
 			}}
 			c := Client{Conn: f, Version: "test", binary: root + "/bin/olym-test", checksum: "digest", PollInterval: time.Nanosecond, Reconnect: func() (Connection, error) { return fresh, nil }}
 			got, err := c.Activate(context.Background(), g.Manifest.ID)
-			if got != code || (err == nil) != (code == 0) {
+			want := code
+			if code == 7 {
+				want = 3 // a full disk is an ordinary rollback to scripts
+			}
+			if got != want || (err == nil) != (code == 0) || errors.Is(err, activate.ErrDiskFull) != (code == 7) {
 				t.Fatalf("%d %v", got, err)
 			}
 			if freshCalls != 1 || !fresh.closed {
@@ -589,6 +594,68 @@ func TestPrepareStoppedDocker(t *testing.T) {
 			err := (&Client{Conn: f}).PrepareServer(t.Context())
 			if !enabled || (err == nil) != (state == "started") || dirs != (state == "started") {
 				t.Fatalf("enabled=%v dirs=%v err=%v", enabled, dirs, err)
+			}
+		})
+	}
+}
+
+func TestDestroyReturnsKeptVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		data, fail   bool
+		want         []string
+	}{
+		{name: "volumes", output: "[\"olympus_one_data\"]\n", want: []string{"olympus_one_data"}},
+		{name: "none", output: "[]\n", want: []string{}},
+		{name: "unknown", output: "null\n"},
+		{name: "data deleted", data: true},
+		{name: "failure", output: "[\"olympus_one_data\"]", fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeConn{run: func([]string, io.Reader) ([]byte, []byte, error) {
+				if tc.fail {
+					return []byte(tc.output), nil, errors.New("sensitive")
+				}
+				return okOutput(tc.output)
+			}}
+			c := Client{Conn: f, binary: root + "/bin/olym-test"}
+			got, err := c.Destroy(t.Context(), tc.data)
+			if (err != nil) != tc.fail || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %#v, error %v; want %#v, failure %t", got, err, tc.want, tc.fail)
+			}
+			if sent := slices.Contains(f.calls[0], "--delete-data"); sent != tc.data {
+				t.Errorf("--delete-data sent = %t, want %t", sent, tc.data)
+			}
+		})
+	}
+}
+
+func TestCheckRollback(t *testing.T) {
+	missing := &activate.MissingStoreError{Generation: "sha256-old", Entries: []string{"store/sha256-one (one)"}}
+	encoded, err := json.Marshal(missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, output string
+		fail         bool
+		want         error
+	}{
+		{name: "missing entries", output: string(encoded), want: missing},
+		{name: "nothing missing"},
+		{name: "unusable output", output: "not json"},
+		{name: "command fails", output: string(encoded), fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeConn{run: func([]string, io.Reader) ([]byte, []byte, error) {
+				if tc.fail {
+					return []byte(tc.output), nil, errors.New("sensitive")
+				}
+				return okOutput(tc.output)
+			}}
+			c := Client{Conn: f, binary: root + "/bin/olym-test"}
+			if got := c.CheckRollback(t.Context()); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
 	}

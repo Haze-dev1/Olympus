@@ -21,7 +21,7 @@ The implemented offline subset is described in [TRD section 6.5](../TRD.md#65-cu
 | `command` | no | Argument list that replaces the image's default command |
 | `env` | no | Non-secret environment variables for the service |
 | `health` | no | `port` and `path` for an HTTP check, or `command`; optional `timeout` |
-| `secrets` | no | Secret names the tool needs and the environment variable each is delivered as; the stack file provides values |
+| `secrets` | no | Secret names the tool needs and the environment variable each is delivered as; the stack file provides values. All are optional. A secret whose variable ends in `_API_KEY` is a provider key: `plan` warns that the tool will start logged out if the stack gives none of them ([ADR 0065](../ADR.md#0065-treat-api-key-secrets-as-the-provider-login)) |
 | `supports` | no | What shared features the tool accepts (below) |
 | `writable` | no | Managed files the tool rewrites at runtime; delivered by the init service (below) |
 | `build` | no | `src` Dockerfile in the recipe folder and `dst` path inside a volume; optional `files`, recipe-folder files copied next to the Dockerfile (such as an npm lockfile). The core builds the image with Compose (below) |
