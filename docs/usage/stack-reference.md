@@ -147,4 +147,4 @@ For tools with channel support (e.g. `telegram`, `discord`):
 
 ## Secret References
 
-All secret values in `stack.yaml` must be single environment variable references using `${VARIABLE_NAME}` syntax. Real secret values must never be committed to `stack.yaml`; Olympus loads variable values from a local, git-ignored `.env` file adjacent to `stack.yaml` or from the process environment. See [variables specification](../specs/stack-file.md#variables).
+All secret values in `stack.yaml` must be single environment variable references using `${VARIABLE_NAME}` syntax. Real secret values must never be committed to `stack.yaml`; Olympus loads variable values only from a local, git-ignored `.env` file adjacent to `stack.yaml` (there is no process-environment fallback; duplicate keys, malformed quotes, and values containing null bytes, carriage returns, or line feeds are rejected). See [variables specification](../specs/stack-file.md#variables).

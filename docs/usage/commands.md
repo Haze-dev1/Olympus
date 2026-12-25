@@ -2,7 +2,7 @@
 
 The Olympus command-line interface is `olym`.
 
-Run `olym --help`, `olym -h` or `olym help` for the command list and first-run steps. Run `olym <command> --help` or `olym help <command>` for that command's options and defaults. Help exits successfully without loading a stack or contacting a server. Running `olym` without arguments prints root help and exits 1.
+Run `olym --help`, `olym -h` or `olym help` for the command list and first-run steps. Run `olym <command> --help` or `olym help <command>` for that command's options and defaults. Run `olym version` to print the CLI version. Help and `version` exit successfully without loading a stack or contacting a server. Running `olym` without arguments prints root help and exits 1.
 
 Create `stack.yaml` and an adjacent `.env` containing the variables it references, then run `olym check`, `olym plan` and `olym apply`. The first check may fetch the recipe catalog and image pins to create `stack.lock`.
 
@@ -27,7 +27,7 @@ Single and double dashes are interchangeable (`-yes` and `--yes`). Options may f
 
 ## check
 
-Validates the stack configuration file, verifies recipe definitions, and ensures all secret variables referenced in the stack exist in an adjacent `.env` file without resolving their values. If `stack.lock` does not exist, `check` generates it by resolving the catalog revision and container image index digests.
+Validates the stack configuration file, verifies recipe definitions, and ensures all secret variables referenced in the stack exist in an adjacent `.env` file without resolving their values. Secret variables are loaded only from that `.env` file (never from the process environment); duplicate keys, malformed quotes, and values containing null bytes, carriage returns, or line feeds are rejected. If `stack.lock` does not exist, `check` generates it by resolving the catalog revision and container image index digests.
 
 Fetching a catalog is bounded at 10,000 tar entries and 272 MiB (285212672 bytes) of expanded data. The count includes directory entries and files outside the selected recipe path, so a large monorepo can fail with `catalog: extract {owner repo recipes }: tarball has more than 10000 entries` or `catalog: extract {owner repo recipes }: expanded tarball exceeds 285212672 bytes`. Use a smaller catalog repository or a local `-recipes` override, which skips catalog fetching.
 
@@ -89,7 +89,7 @@ When `--detailed-exitcode` is passed, `olym plan` exits with status code `2` if 
 ### Usage
 
 ```sh
-olym plan [-f stack.yaml] [-recipes recipes] [-known-hosts known_hosts] [-activator file] [-out plan.json] [--detailed-exitcode]
+olym plan [-f stack.yaml] [-recipes recipes] [-known-hosts known_hosts] [-activator file] [-unsafe-dev-activator] [-out plan.json] [--detailed-exitcode]
 ```
 
 ### Flags
@@ -98,6 +98,7 @@ olym plan [-f stack.yaml] [-recipes recipes] [-known-hosts known_hosts] [-activa
 - `-recipes`: path to local recipe directory override
 - `-known-hosts`: path to custom SSH `known_hosts` file
 - `-activator`: explicit Linux activator binary
+- `-unsafe-dev-activator`: allows an unsigned development activator
 - `-out`: save the plan (mode 0600) for a later `olym apply plan.json`
 - `--detailed-exitcode`: exit code 2 when changes are present
 
@@ -130,7 +131,7 @@ olym apply [plan.json] [-f stack.yaml] [-recipes recipes] [-known-hosts known_ho
 
 Queries the target server over SSH to report tool state, health, container image, and active generation. If an unconfirmed activation has passed its deadline or no process holds the activation lock, `status` reports the interruption instead of listing potentially misleading tool states. It does not change the server. The next server write that takes the lock (for example, `olym gc`) will revert the transaction if it is still unfinished.
 
-`--json` returns an object with a `tools` array (empty when no tools can be reported) and, when interrupted, an `interrupted_activation` object with `phase` and `message`.
+`--json` returns an object with a `tools` array (entries include `name`, `state`, `health`, `image`, and `generation`; empty when no tools can be reported), an optional `interrupted_activation` object with `phase` and `message` when an abandoned activation is detected, and an optional `recovery_required` boolean set to `true` whenever an uncommitted activation or rollback journal exists.
 
 ### Usage
 
